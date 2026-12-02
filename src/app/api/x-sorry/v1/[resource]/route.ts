@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validateBody, isValidationFailure } from "@/shared/validation/helpers";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
+import { getQuotaCacheOrSnapshot } from "@/domain/quotaCache";
 import { listActiveProviderConnections } from "@/lib/x-sorry/platform";
 import {
   chooseFailover,
@@ -21,6 +22,33 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ resource: string }> };
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
+function getLiveQuotaSnapshot(accountId: string) {
+  try {
+    const entry = getQuotaCacheOrSnapshot(accountId);
+    if (!entry) return null;
+    const windows = Object.entries(entry.quotas).map(([window, info]) => ({
+      window,
+      displayName: info.displayName ?? window,
+      remainingPercentage: info.remainingPercentage,
+      fractionReported: info.fractionReported !== false,
+      resetAt: info.resetAt,
+      observedAt: new Date(info.observedAt ?? entry.fetchedAt).toISOString(),
+      windowSeconds: info.windowSeconds ?? null,
+    }));
+    return {
+      accountId,
+      provider: entry.provider,
+      fetchedAt: new Date(entry.fetchedAt).toISOString(),
+      fresh: Date.now() - entry.fetchedAt <= 5 * 60 * 1000,
+      exhausted: entry.exhausted,
+      nextResetAt: entry.nextResetAt,
+      windows,
+    };
+  } catch {
+    // A missing/temporarily unavailable quota snapshot must not break the control-plane API.
+    return null;
+  }
+}
 const provenanceSchema = z
   .object({
     source: z.string().min(1).max(200),
@@ -143,8 +171,12 @@ export async function GET(request: Request, context: Context) {
       return NextResponse.json({ items: listAccounts() });
     case "entitlements":
       return NextResponse.json({ items: listEntitlements() });
-    case "quotas":
-      return NextResponse.json({ items: listQuotas() });
+    case "quotas": {
+      const live = listAccounts()
+        .map((account) => getLiveQuotaSnapshot(account.id))
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      return NextResponse.json({ items: listQuotas(), live });
+    }
     case "health":
       return NextResponse.json({ items: listHealth() });
     default:

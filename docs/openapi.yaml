@@ -11133,7 +11133,7 @@ paths:
             enum: [opencode, hermes]
       responses:
         "200":
-          description: Resource entries
+          description: Resource entries; quotas also includes read-only live provider snapshots from the existing quota cache.
     post:
       x-loopback-only: true
       tags: [x-sorry Unified Gateway]

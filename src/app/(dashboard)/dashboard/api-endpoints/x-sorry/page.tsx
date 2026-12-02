@@ -11,7 +11,15 @@ type Model = {
   access: string;
   requiredTier?: string;
 };
-type Connection = { id: string; provider: string; label: string };
+type Connection = {
+  id: string;
+  provider: string;
+  label: string;
+  testStatus: string | null;
+  lastHealthCheckAt: string | null;
+  rateLimitedUntil: string | null;
+  backoffLevel: number;
+};
 type Account = { id: string; provider: string; label: string; authMode: string; enabled: boolean };
 type Entitlement = {
   accountId: string;
@@ -27,12 +35,31 @@ type Quota = {
   tokensRemaining?: number;
 };
 type Health = { accountId: string; provider: string; state: string; consecutiveFailures: number };
+type LiveQuotaWindow = {
+  window: string;
+  displayName: string;
+  remainingPercentage: number;
+  fractionReported: boolean;
+  resetAt: string | null;
+  observedAt: string;
+  windowSeconds: number | null;
+};
+type LiveQuota = {
+  accountId: string;
+  provider: string;
+  fetchedAt: string;
+  fresh: boolean;
+  exhausted: boolean;
+  nextResetAt: string | null;
+  windows: LiveQuotaWindow[];
+};
 type Snapshot = {
   models: Model[];
   connections: Connection[];
   accounts: Account[];
   entitlements: Entitlement[];
   quotas: Quota[];
+  liveQuotas: LiveQuota[];
   health: Health[];
 };
 
@@ -86,6 +113,7 @@ export default function XSorryPlatformPage() {
     accounts: [],
     entitlements: [],
     quotas: [],
+    liveQuotas: [],
     health: [],
   });
   const [loading, setLoading] = useState(true);
@@ -121,7 +149,7 @@ export default function XSorryPlatformPage() {
         api<{ items: Connection[] }>("connections"),
         api<{ items: Account[] }>("accounts"),
         api<{ items: Entitlement[] }>("entitlements"),
-        api<{ items: Quota[] }>("quotas"),
+        api<{ items: Quota[]; live: LiveQuota[] }>("quotas"),
         api<{ items: Health[] }>("health"),
       ]);
       setData({
@@ -130,6 +158,7 @@ export default function XSorryPlatformPage() {
         accounts: accounts.items,
         entitlements: entitlements.items,
         quotas: quotas.items,
+        liveQuotas: quotas.live,
         health: health.items,
       });
       setAccountId((value) => value || connections.items[0]?.id || "");
@@ -306,7 +335,7 @@ export default function XSorryPlatformPage() {
               onChange={(event) => setAccountId(event.target.value)}
               options={data.connections.map((connection) => ({
                 value: connection.id,
-                label: `${connection.label} · ${connection.provider} · ${connection.id}`,
+                label: `${connection.label} · ${connection.provider} · ${connection.testStatus || "not checked"}`,
               }))}
               placeholder="Choose an existing connection"
               disabled={!data.connections.length}
@@ -324,7 +353,12 @@ export default function XSorryPlatformPage() {
           </div>
           {selectedConnection && (
             <p className="mt-2 text-xs text-text-muted">
-              Provider: {selectedConnection.provider} · Label: {selectedConnection.label}
+              Provider: {selectedConnection.provider} · Label: {selectedConnection.label} · Check:{" "}
+              {selectedConnection.testStatus || "not checked"} · Backoff:{" "}
+              {selectedConnection.backoffLevel}
+              {selectedConnection.rateLimitedUntil
+                ? ` · Rate-limited until ${new Date(selectedConnection.rateLimitedUntil).toLocaleString()}`
+                : ""}
             </p>
           )}
           {!data.connections.length && (
@@ -641,6 +675,58 @@ export default function XSorryPlatformPage() {
           </div>
         </Card>
       </div>
+
+      <Card
+        title={`Live provider quota (${data.liveQuotas.length})`}
+        subtitle="Read-only snapshots from OmniRoute's existing provider quota fetchers. Stale readings are labelled; unreported windows remain unknown."
+      >
+        {data.liveQuotas.length ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            {data.liveQuotas.map((entry) => (
+              <div key={entry.accountId} className="rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium">
+                    {entry.provider} · {entry.accountId}
+                  </p>
+                  <div className="flex gap-2">
+                    <Badge variant={entry.fresh ? "success" : "warning"}>
+                      {entry.fresh ? "fresh" : "stale"}
+                    </Badge>
+                    {entry.exhausted && <Badge variant="error">exhausted</Badge>}
+                  </div>
+                </div>
+                {entry.windows.length ? (
+                  <div className="mt-2 space-y-2">
+                    {entry.windows.map((window) => (
+                      <div
+                        key={window.window}
+                        className="flex flex-wrap justify-between gap-2 text-xs"
+                      >
+                        <span>{window.displayName}</span>
+                        <span className="font-medium tabular-nums">
+                          {window.fractionReported
+                            ? `${window.remainingPercentage.toFixed(0)}% remaining`
+                            : "remaining unknown"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-text-muted">No reported quota windows.</p>
+                )}
+                <p className="mt-2 text-[11px] text-text-muted">
+                  Observed {new Date(entry.fetchedAt).toLocaleString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-text-muted">
+            No live provider quota snapshots are available yet. Existing OmniRoute quota fetchers
+            populate this automatically when the provider supports it.
+          </p>
+        )}
+      </Card>
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Card title={`Entitlements (${data.entitlements.length})`}>

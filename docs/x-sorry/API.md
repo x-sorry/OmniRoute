@@ -9,10 +9,13 @@ access boundary; once login is configured, standard management authentication ap
 does not replace or duplicate the existing chat/completions or messages execution endpoints.
 
 - GET/POST catalogue (separate OpenCode and Hermes imports)
-- GET connections (active provider-connection metadata only; credential columns are never returned)
+- GET connections (active provider metadata and health status only; credential columns are never returned)
 - GET/POST accounts
 - GET/POST entitlements
-- GET/POST quotas (requests/tokens remaining and limits, including per-minute and per-day windows)
+- GET/POST quotas (manual records plus read-only live snapshots from OmniRoute's existing quota cache; freshness and unknown windows are explicit)
+
+`GET /quotas` returns operator-entered `items` and a `live` array sourced from existing provider quota fetchers and persisted snapshots. It does not trigger provider requests. Each live record includes its observation time, five-minute freshness flag, exhaustion state and reported windows; a window marked unreported is shown as unknown, never as zero remaining.
+
 - GET/POST health
 - POST failover
 

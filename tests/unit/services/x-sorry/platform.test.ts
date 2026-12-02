@@ -42,7 +42,15 @@ describe("x-sorry platform entitlement and routing", () => {
     seedProviderConnection("known", "p");
     seedProviderConnection("inactive", "p", false);
     assert.deepEqual(listActiveProviderConnections(), [
-      { id: "known", provider: "p", label: "Test known" },
+      {
+        id: "known",
+        provider: "p",
+        label: "Test known",
+        testStatus: null,
+        lastHealthCheckAt: null,
+        rateLimitedUntil: null,
+        backoffLevel: 0,
+      },
     ]);
     assert.throws(
       () =>

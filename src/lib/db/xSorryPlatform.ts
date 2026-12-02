@@ -2,11 +2,19 @@ import { getDbInstance } from "./core.ts";
 type Row = { data_json: string };
 const parse = <T>(row: Row): T => JSON.parse(row.data_json) as T;
 const stamp = () => new Date().toISOString();
-export type XSorryProviderConnection = { id: string; provider: string; label: string };
+export type XSorryProviderConnection = {
+  id: string;
+  provider: string;
+  label: string;
+  testStatus: string | null;
+  lastHealthCheckAt: string | null;
+  rateLimitedUntil: string | null;
+  backoffLevel: number;
+};
 export function listActiveXSorryProviderConnections(): XSorryProviderConnection[] {
   return getDbInstance()
     .prepare(
-      "SELECT id, provider, COALESCE(NULLIF(display_name, ''), NULLIF(name, ''), provider) AS label FROM provider_connections WHERE is_active = 1 ORDER BY provider, label, id"
+      "SELECT id, provider, COALESCE(NULLIF(display_name, ''), NULLIF(name, ''), provider) AS label, test_status AS testStatus, last_health_check_at AS lastHealthCheckAt, rate_limited_until AS rateLimitedUntil, backoff_level AS backoffLevel FROM provider_connections WHERE is_active = 1 ORDER BY provider, label, id"
     )
     .all() as XSorryProviderConnection[];
 }
