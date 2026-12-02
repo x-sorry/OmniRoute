@@ -64,10 +64,4 @@ Registry data is stored in SQLite through the domain persistence module and a ve
 migration. Catalogue model IDs are entitlement-gated in upstream provider-credential
 selection; models not imported into either catalogue retain normal OmniRoute routing.
 OmniRoute's existing provider health, quota and retry systems remain responsible for the
-inference data plane. The x-sorry quota/health records currently support management reporting
-and bounded failover decisions; they are not yet wired into retry execution. The operator
-dashboard is available at `/dashboard/api-endpoints/x-sorry`. Automatic provider-specific
-quota ingestion, catalogue source adapters and execution-time failover orchestration remain
-future work; the failover endpoint currently provides a bounded, deterministic selection
-preview only. This is a usable local control-plane slice, not yet a complete replacement for
-every feature in either upstream project.
+inference data plane. The live quota panel reads OmniRoute's existing provider quota cache and persisted snapshots; it does not issue extra provider requests. Those live readings are observational and do not currently feed `POST /failover`: that bounded, deterministic preview uses the explicit x-sorry quota and health records. Neither the preview nor the x-sorry registry replaces OmniRoute's existing inference retry engine. The operator dashboard is available at `/dashboard/api-endpoints/x-sorry`. Additional catalogue source adapters and execution-time failover orchestration remain future work. This is a usable local control-plane slice, not yet a complete replacement for every feature in either upstream project.

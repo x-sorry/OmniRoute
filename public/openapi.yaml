@@ -11117,7 +11117,7 @@ paths:
       x-loopback-only: true
       tags: [x-sorry Unified Gateway]
       summary: Read catalogues, active provider connections, accounts, entitlements, quotas or health
-      description: Uses OmniRoute management auth policy and is strictly loopback-only; first-run open mode still relies on the loopback boundary.
+      description: Uses OmniRoute management auth policy and is strictly loopback-only; first-run open mode still relies on the loopback boundary. GET quotas includes observational live snapshots from OmniRoute's existing cache; POST failover uses explicit x-sorry quota and health records.
       parameters:
         - name: resource
           in: path
