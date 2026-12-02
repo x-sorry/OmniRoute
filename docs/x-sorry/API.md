@@ -1,0 +1,64 @@
+# x-sorry unified API
+
+OmniRoute's existing inference API surface remains the data plane. This extension adds a
+management-authenticated control plane under /api/x-sorry/v1 for the separate OpenCode and
+Hermes catalogues, provider-account metadata, explicit access entitlements, quota/health
+state and deterministic failover decisions. It does not replace or duplicate the existing
+chat/completions or messages execution endpoints.
+
+- GET/POST catalogue (separate OpenCode and Hermes imports)
+- GET/POST accounts
+- GET/POST entitlements
+- GET/POST quotas (requests/tokens remaining and limits, including per-minute and per-day windows)
+- GET/POST health
+- POST failover
+
+Access values: free, subscription-required (exact requiredTier), api-paid, unavailable,
+unknown. Catalogue presence never implies callable access. Callable requires an enabled
+account and an explicit account-scoped entitlement. A catalogue model id must exactly
+match the model identifier sent to OmniRoute's inference API. Account ids must match existing
+OmniRoute provider connection ids, and account providers must match the model provider.
+Unknown and unavailable are blocked. Every imported catalogue record carries provenance.
+Authentication must use OmniRoute's existing documented provider authentication flow;
+credentials are not accepted in these resource payloads. Keep the management API behind a
+trusted local interface; do not expose it through a public reverse proxy or tunnel.
+
+Example catalogue import (send to `POST /api/x-sorry/v1/catalogue`):
+
+```json
+{
+  "ecosystem": "opencode",
+  "items": [
+    {
+      "id": "provider/model-id",
+      "provider": "provider",
+      "model": "model-id",
+      "access": "subscription-required",
+      "requiredTier": "Pro",
+      "provenance": {
+        "source": "official public catalogue",
+        "sourceUrl": "https://provider.example/models",
+        "observedAt": "2026-12-02T00:00:00.000Z",
+        "importedBy": "public-catalogue"
+      }
+    }
+  ]
+}
+```
+
+Then create an account record using only a non-secret label and supported auth mode.
+For routing enforcement, `accounts.id` must be the existing OmniRoute provider-connection
+ID and `accounts.provider` must match its canonical provider ID. Do not put API keys, OAuth
+tokens, cookies or other secrets in this registry. Record a separately verified entitlement
+for that exact account/model pair, and record quota and health observations. An account with no explicit, unexpired entitlement is not
+callable. Unknown or unavailable catalogue rows are never selected for failover.
+
+Registry data is stored in SQLite through the domain persistence module and a versioned
+migration. Catalogue model IDs are entitlement-gated in upstream provider-credential
+selection; models not imported into either catalogue retain normal OmniRoute routing.
+OmniRoute's existing provider health, quota and retry systems remain responsible for the
+inference data plane. The x-sorry quota/health records currently support management reporting
+and bounded failover decisions; automatic provider-specific ingestion and use of those
+records inside retry execution are not implemented yet. An operator UI and automatic
+catalogue source adapters also remain before this can be called a complete production
+gateway.

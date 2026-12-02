@@ -52,6 +52,7 @@ import {
   clearConnectionErrorIfUnchanged,
 } from "@/lib/db/providers";
 import { getDbInstance } from "@/lib/db/core";
+import { getCallableAccountIds } from "@/lib/x-sorry/platform";
 import { getRecentEgressIpForConnection, EGRESS_IP_LOOKUP_WINDOW_MS } from "@/lib/db/proxyLogs";
 import { validateApiKey, type ApiKeyLookupOptions } from "@/lib/db/apiKeys";
 import {
@@ -1075,8 +1076,10 @@ export async function getProviderCredentials(
         options.excludeConnectionIds
       );
       const optionalKey = await loadOptionalNoAuthApiKeyCredentials(resolvedId, excludedForNoAuth);
+      const noAuthCallableIds = requestedModel ? getCallableAccountIds(requestedModel) : null;
       if (
         optionalKey &&
+        (!noAuthCallableIds || noAuthCallableIds.includes(optionalKey.connectionId)) &&
         (!allowedConnections ||
           allowedConnections.length === 0 ||
           allowedConnections.includes(optionalKey.connectionId))
@@ -1085,7 +1088,10 @@ export async function getProviderCredentials(
       }
       // #9057: an allowlist that does not name "noauth" falls through to the normal
       // connection-selection path so the allowlist is respected.
-      if (allowlistPermitsSyntheticNoAuth(allowedConnections)) {
+      if (
+        allowlistPermitsSyntheticNoAuth(allowedConnections) &&
+        (!noAuthCallableIds || noAuthCallableIds.includes(SYNTHETIC_NOAUTH_CONNECTION_ID))
+      ) {
         // #13483: check model-only lockout before handing back the synthetic
         // connection. Without this, a locked model (e.g. 400 model_capacity)
         // is retried on every request because the noauth path short-circuits
@@ -1190,6 +1196,16 @@ export async function getProviderCredentials(
     }
     const probeStamp =
       explicitProbeKind === "probe" ? { reactivatedFromInactive: true as const } : {};
+
+    // x-sorry catalogue entries opt into strict account-level entitlement gating.
+    // The account id is the existing OmniRoute provider connection id; unregistered
+    // models retain OmniRoute's normal selection behaviour.
+    const xSorryCallableAccountIds = requestedModel ? getCallableAccountIds(requestedModel) : null;
+    if (xSorryCallableAccountIds) {
+      const callableIds = new Set(xSorryCallableAccountIds);
+      connections = connections.filter((connection) => callableIds.has(connection.id));
+    }
+
     const forcedConnectionEligible = connections.some((conn) => conn.id === forcedConnectionId);
     if (options.lease && forcedConnectionId && !forcedConnectionEligible) return null;
     if (options.lease?.mode === "request" && forcedConnectionId) {

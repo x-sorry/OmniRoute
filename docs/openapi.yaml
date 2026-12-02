@@ -72,6 +72,8 @@ tags:
     description: Prompt compression, RTK filters, Caveman rules, and compression combos
   - name: Usage
     description: Usage analytics and logs
+  - name: x-sorry Unified Gateway
+    description: OpenCode/Hermes catalogue, explicit entitlements, provider quotas, health and deterministic failover
   - name: Translator
     description: Format translation debug & testing
   - name: CLI Tools
@@ -11110,6 +11112,51 @@ paths:
       responses:
         "200":
           description: OK
+  /api/x-sorry/v1/{resource}:
+    get:
+      x-loopback-only: true
+      tags: [x-sorry Unified Gateway]
+      summary: Read the OpenCode/Hermes catalogue, accounts, entitlements, quotas or health
+      description: Management-authenticated resource listing.
+      parameters:
+        - name: resource
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [catalogue, accounts, entitlements, quotas, health]
+        - name: ecosystem
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [opencode, hermes]
+      responses:
+        "200":
+          description: Resource entries
+    post:
+      x-loopback-only: true
+      tags: [x-sorry Unified Gateway]
+      summary: Import catalogue data or update accounts, entitlements, quota and health records
+      description: Management-authenticated. No credentials are accepted in these payloads.
+      parameters:
+        - name: resource
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [catalogue, accounts, entitlements, quotas, health, failover]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: Resource created or updated
+        "400":
+          description: Invalid resource data
   /api/analytics/auto-routing:
     get:
       tags:
