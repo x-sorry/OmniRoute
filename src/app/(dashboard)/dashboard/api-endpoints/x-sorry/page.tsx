@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { matchesSearch } from "@/shared/utils/turkishText";
 import { PageHeader } from "@omniroute/ui-kit/page-header";
 import { Badge, Button, Card, Input, Select, Textarea } from "@/shared/components";
 
@@ -8,13 +10,23 @@ type Model = {
   id: string;
   ecosystem: "opencode" | "hermes";
   provider: string;
+  model: string;
+  displayName?: string;
   access: string;
   requiredTier?: string;
+  limits?: { rpm?: number | null; rpd?: number | null; tpm?: number | null; tpd?: number | null };
+  monthlyTokenBudget?: string | null;
+  contextWindow?: number | null;
+  speedRank?: number;
+  intelligenceRank?: number;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
 };
 type Connection = {
   id: string;
   provider: string;
   label: string;
+  authType?: string | null;
   testStatus: string | null;
   lastHealthCheckAt: string | null;
   rateLimitedUntil: string | null;
@@ -68,9 +80,9 @@ const EXAMPLE = JSON.stringify(
     ecosystem: "opencode",
     items: [
       {
-        id: "provider/model-id",
+        id: "opencode:provider/model-id",
         provider: "provider",
-        model: "model-id",
+        model: "provider/model-id",
         access: "subscription-required",
         requiredTier: "Pro",
         provenance: {
@@ -121,6 +133,14 @@ export default function XSorryPlatformPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [catalogueJson, setCatalogueJson] = useState(EXAMPLE);
+  const [modelSearch, setModelSearch] = useState("");
+  const [inferenceModelId, setInferenceModelId] = useState("");
+  const [inferencePrompt, setInferencePrompt] = useState("");
+  const [inferenceOutput, setInferenceOutput] = useState("");
+  const [inferenceMeta, setInferenceMeta] = useState("");
+  const [classificationModelId, setClassificationModelId] = useState("");
+  const [classificationAccess, setClassificationAccess] = useState("unknown");
+  const [classificationTier, setClassificationTier] = useState("");
 
   const [accountId, setAccountId] = useState("");
   const [authMode, setAuthMode] = useState("manual");
@@ -167,6 +187,8 @@ export default function XSorryPlatformPage() {
       setHealthAccount((value) => value || accounts.items[0]?.id || "");
       setGrantModel((value) => value || catalogue.items[0]?.id || "");
       setFailoverModel((value) => value || catalogue.items[0]?.id || "");
+      setInferenceModelId((value) => value || catalogue.items[0]?.id || "");
+      setClassificationModelId((value) => value || catalogue.items[0]?.id || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load platform data.");
     } finally {
@@ -180,8 +202,21 @@ export default function XSorryPlatformPage() {
 
   const selectedConnection = data.connections.find((connection) => connection.id === accountId);
   const selectedModel = data.models.find((model) => model.id === grantModel);
+  const selectedClassificationModel = data.models.find(
+    (model) => model.id === classificationModelId
+  );
+  const selectedInferenceModel = data.models.find((model) => model.id === inferenceModelId);
   const selectedQuotaAccount = data.accounts.find((account) => account.id === quotaAccount);
   const selectedHealthAccount = data.accounts.find((account) => account.id === healthAccount);
+  const matchingModels = data.models.filter(
+    (model) =>
+      matchesSearch(model.id, modelSearch) ||
+      matchesSearch(model.displayName, modelSearch) ||
+      matchesSearch(model.provider, modelSearch) ||
+      matchesSearch(model.ecosystem, modelSearch) ||
+      matchesSearch(model.access, modelSearch)
+  );
+  const filteredModels = matchingModels.slice(0, 100);
 
   async function submit(resource: string, payload: unknown, success: string) {
     setBusy(true);
@@ -203,6 +238,110 @@ export default function XSorryPlatformPage() {
       await submit("catalogue", JSON.parse(catalogueJson), "Catalogue imported.");
     } catch {
       setError("Catalogue JSON is invalid.");
+    }
+  }
+
+  async function syncCatalogue() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{
+        opencode: number;
+        hermes: number;
+        freeLLMApi: number;
+        modelsDev: number;
+        freeLLMApiVersion?: string;
+        warnings: string[];
+      }>("catalogue/sync", { method: "POST" });
+      setNotice(
+        `Synced ${result.opencode} OpenCode and ${result.hermes} Hermes entries. Sources: ${result.freeLLMApi} verified FreeLLMAPI free-tier models${result.freeLLMApiVersion ? ` (v${result.freeLLMApiVersion})` : ""}, ${result.modelsDev} models.dev entries.${result.warnings.length ? ` Warnings: ${result.warnings.join(" ")}` : ""}`
+      );
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Catalogue synchronisation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function syncAccounts() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ synced: number }>("accounts/sync", { method: "POST" });
+      setNotice(
+        `Synced ${result.synced} active provider connections into the platform account registry.`
+      );
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Account synchronisation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function classifyModel() {
+    if (!selectedClassificationModel) return;
+    const model = selectedClassificationModel;
+    await submit(
+      "catalogue",
+      {
+        ecosystem: model.ecosystem,
+        items: [
+          {
+            id: model.id,
+            provider: model.provider,
+            model: model.model,
+            displayName: model.displayName,
+            access: classificationAccess,
+            ...(classificationAccess === "subscription-required"
+              ? { requiredTier: classificationTier.trim() }
+              : {}),
+            provenance: {
+              source: "Operator-verified access classification",
+              observedAt: new Date().toISOString(),
+              importedBy: "operator",
+            },
+            notes:
+              "Access classification explicitly verified by the operator. This does not grant account entitlement.",
+          },
+        ],
+      },
+      "Model access classification saved."
+    );
+  }
+
+  async function runInference() {
+    if (!selectedInferenceModel || !inferencePrompt.trim()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setInferenceOutput("");
+    setInferenceMeta("");
+    try {
+      const result = await api<Record<string, unknown>>("inference", {
+        method: "POST",
+        body: JSON.stringify({
+          modelId: selectedInferenceModel.id,
+          messages: [{ role: "user", content: inferencePrompt.trim() }],
+          maxHops: 3,
+        }),
+      });
+      const choices = Array.isArray(result.choices)
+        ? (result.choices as Array<Record<string, unknown>>)
+        : [];
+      const message = choices[0]?.message as Record<string, unknown> | undefined;
+      setInferenceOutput(
+        typeof message?.content === "string" ? message.content : JSON.stringify(result, null, 2)
+      );
+      setInferenceMeta(JSON.stringify(result.x_sorry ?? {}, null, 2));
+      setNotice("Inference completed through the selected provider account.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Inference failed.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -254,16 +393,30 @@ export default function XSorryPlatformPage() {
             Loopback-only
           </Badge>
           <span>Catalogue presence never grants access.</span>
+          <Link href="/dashboard/providers" className="ml-2 underline underline-offset-4">
+            Connect providers / OAuths
+          </Link>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          icon="refresh-cw"
-          disabled={loading || busy}
-          onClick={() => void refresh()}
-        >
-          Refresh
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            loading={busy}
+            onClick={() => void syncAccounts()}
+          >
+            Sync connected accounts
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            icon="refresh-cw"
+            disabled={loading || busy}
+            onClick={() => void refresh()}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
       {error && (
         <div
@@ -309,8 +462,15 @@ export default function XSorryPlatformPage() {
           onChange={(event) => setCatalogueJson(event.target.value)}
         />
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button disabled={busy || loading} loading={busy} onClick={() => void importCatalogue()}>
-            Import catalogue
+          <Button disabled={busy || loading} loading={busy} onClick={() => void syncCatalogue()}>
+            Sync public catalogues
+          </Button>
+          <Button
+            disabled={busy || loading}
+            variant="outline"
+            onClick={() => void importCatalogue()}
+          >
+            Import catalogue JSON
           </Button>
           <Button
             size="sm"
@@ -323,10 +483,108 @@ export default function XSorryPlatformPage() {
         </div>
       </Card>
 
+      <Card
+        title="Model catalogue"
+        subtitle="Search the imported provider models. Free-tier budget and context metadata are shown when the source publishes them."
+      >
+        <Input
+          label={`Search ${data.models.length.toLocaleString()} models`}
+          value={modelSearch}
+          onChange={(event) => setModelSearch(event.target.value)}
+          placeholder="Search model, provider, ecosystem or access type…"
+        />
+        <p className="mt-2 text-xs text-text-muted">
+          Showing {Math.min(filteredModels.length, 20).toLocaleString()} of{" "}
+          {matchingModels.length.toLocaleString()} matches.
+        </p>
+        <div className="mt-3 max-h-80 divide-y divide-border overflow-y-auto">
+          {filteredModels.slice(0, 20).map((model) => (
+            <div key={model.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{model.displayName || model.id}</p>
+                <p className="truncate text-xs text-text-muted">
+                  {model.ecosystem} · {model.provider} · {model.id}
+                </p>
+                <p className="text-xs text-text-muted">
+                  {model.monthlyTokenBudget ? `Budget ${model.monthlyTokenBudget} · ` : ""}
+                  {model.contextWindow ? `Context ${model.contextWindow.toLocaleString()} · ` : ""}
+                  {model.limits?.rpm != null ? `${model.limits.rpm} RPM · ` : ""}
+                  {model.supportsVision ? "Vision · " : ""}
+                  {model.supportsTools ? "Tools" : ""}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs">
+                {model.access}
+              </span>
+            </div>
+          ))}
+          {!filteredModels.length && (
+            <p className="py-4 text-sm text-text-muted">No models match that search.</p>
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Classify model access"
+        subtitle="Public metadata cannot prove account access. Set a model's access type only after checking the provider's terms and the connected account's actual entitlement."
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Select
+            label="Model"
+            value={classificationModelId}
+            onChange={(event) => {
+              const next = data.models.find((model) => model.id === event.target.value);
+              setClassificationModelId(event.target.value);
+              setClassificationAccess(next?.access ?? "unknown");
+              setClassificationTier(next?.requiredTier ?? "");
+            }}
+            options={filteredModels.map((model) => ({
+              value: model.id,
+              label: `${model.ecosystem} · ${model.displayName || model.id} · ${model.access}`,
+            }))}
+            placeholder="Choose model"
+          />
+          <Select
+            label="Access classification"
+            value={classificationAccess}
+            onChange={(event) => setClassificationAccess(event.target.value)}
+            options={[
+              { value: "free", label: "Free tier" },
+              { value: "subscription-required", label: "Subscription required" },
+              { value: "api-paid", label: "API-paid" },
+              { value: "unavailable", label: "Unavailable" },
+              { value: "unknown", label: "Unknown" },
+            ]}
+          />
+          {classificationAccess === "subscription-required" && (
+            <Input
+              label="Exact required tier"
+              value={classificationTier}
+              onChange={(event) => setClassificationTier(event.target.value)}
+              placeholder="e.g. Pro"
+            />
+          )}
+        </div>
+        <div className="mt-3">
+          <Button
+            size="sm"
+            disabled={
+              busy ||
+              !selectedClassificationModel ||
+              (classificationAccess === "subscription-required" && !classificationTier.trim())
+            }
+            loading={busy}
+            onClick={() => void classifyModel()}
+          >
+            Save access classification
+          </Button>
+        </div>
+      </Card>
+
       <div className="grid gap-4 xl:grid-cols-2">
         <Card
           title="Register provider account"
-          subtitle="The ID must be an existing OmniRoute provider-connection ID. Only non-secret metadata is stored."
+          subtitle="Usually automatic: connect OAuth/API providers on the Providers page, then use Sync connected accounts. This manual action is for edge cases."
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <Select
@@ -411,9 +669,9 @@ export default function XSorryPlatformPage() {
               label="Model"
               value={grantModel}
               onChange={(event) => setGrantModel(event.target.value)}
-              options={data.models.map((model) => ({
+              options={filteredModels.map((model) => ({
                 value: model.id,
-                label: `${model.ecosystem} · ${model.id}`,
+                label: `${model.ecosystem} · ${model.displayName || model.id} · ${model.access}`,
               }))}
               placeholder="Choose model"
               disabled={!data.models.length}
@@ -467,7 +725,7 @@ export default function XSorryPlatformPage() {
       <div className="grid gap-4 xl:grid-cols-2">
         <Card
           title="Record quota"
-          subtitle="Manual observation. Automatic provider-specific quota ingestion is a later integration."
+          subtitle="Manual observation. Live provider-specific quota snapshots are read automatically from OmniRoute when available."
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <Select
@@ -521,7 +779,7 @@ export default function XSorryPlatformPage() {
 
         <Card
           title="Record health"
-          subtitle="Failover preview only selects accounts explicitly marked healthy."
+          subtitle="Only verified healthy accounts are eligible. A successful inference also refreshes account health."
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <Select
@@ -579,8 +837,62 @@ export default function XSorryPlatformPage() {
       </div>
 
       <Card
+        title="Inference playground"
+        subtitle="Send a real non-streaming chat request through a verified account. The selected provider connection is strictly pinned; bounded retries move only to other explicitly eligible accounts."
+      >
+        <div className="grid gap-3">
+          <Select
+            label="Model"
+            value={inferenceModelId}
+            onChange={(event) => setInferenceModelId(event.target.value)}
+            options={filteredModels.map((model) => ({
+              value: model.id,
+              label: `${model.ecosystem} · ${model.displayName || model.id} · ${model.access}${model.monthlyTokenBudget ? ` · ${model.monthlyTokenBudget}` : ""}`,
+            }))}
+            placeholder="Choose a model"
+            disabled={!data.models.length}
+          />
+          <Textarea
+            label="Prompt"
+            rows={4}
+            value={inferencePrompt}
+            onChange={(event) => setInferencePrompt(event.target.value)}
+            placeholder="Write a prompt to send through the selected provider account…"
+          />
+          <div>
+            <Button
+              size="sm"
+              disabled={busy || !selectedInferenceModel || !inferencePrompt.trim()}
+              loading={busy}
+              onClick={() => void runInference()}
+            >
+              Run inference
+            </Button>
+          </div>
+          {inferenceOutput && (
+            <div className="rounded-lg border border-border bg-surface-secondary p-3">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
+                Response
+              </p>
+              <pre className="whitespace-pre-wrap break-words text-sm">{inferenceOutput}</pre>
+              {inferenceMeta && (
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-xs text-text-muted">
+                    Routing details
+                  </summary>
+                  <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-text-muted">
+                    {inferenceMeta}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card
         title="Failover preview"
-        subtitle="A management-only decision preview. It does not send an inference request or retry a failed request."
+        subtitle="A dry-run of the same bounded eligibility checks used by the inference endpoint."
       >
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-[240px] flex-1">

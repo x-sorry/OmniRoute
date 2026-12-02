@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validateBody, isValidationFailure } from "@/shared/validation/helpers";
-import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
+import { requireLocalManagementAuth } from "@/lib/x-sorry/auth";
 import { getQuotaCacheOrSnapshot } from "@/domain/quotaCache";
 import { listActiveProviderConnections } from "@/lib/x-sorry/platform";
 import {
@@ -77,6 +77,21 @@ const schemas: Record<string, z.ZodTypeAny> = {
                 "unknown",
               ]),
               requiredTier: z.string().min(1).max(100).optional(),
+              limits: z
+                .object({
+                  rpm: z.number().nonnegative().nullable().optional(),
+                  rpd: z.number().nonnegative().nullable().optional(),
+                  tpm: z.number().nonnegative().nullable().optional(),
+                  tpd: z.number().nonnegative().nullable().optional(),
+                })
+                .strict()
+                .optional(),
+              monthlyTokenBudget: z.string().max(100).nullable().optional(),
+              contextWindow: z.number().int().positive().nullable().optional(),
+              speedRank: z.number().int().min(1).max(11).optional(),
+              intelligenceRank: z.number().int().min(1).max(1000).optional(),
+              supportsVision: z.boolean().optional(),
+              supportsTools: z.boolean().optional(),
               provenance: provenanceSchema,
               notes: z.string().max(1000).optional(),
             })
@@ -153,7 +168,7 @@ const schemas: Record<string, z.ZodTypeAny> = {
     .strict(),
 };
 export async function GET(request: Request, context: Context) {
-  const denied = await requireManagementAuth(request);
+  const denied = await requireLocalManagementAuth(request);
   if (denied) return denied;
   const { resource } = await context.params;
   switch (resource) {
@@ -184,7 +199,7 @@ export async function GET(request: Request, context: Context) {
   }
 }
 export async function POST(request: Request, context: Context) {
-  const denied = await requireManagementAuth(request);
+  const denied = await requireLocalManagementAuth(request);
   if (denied) return denied;
   const { resource } = await context.params;
   const schema = schemas[resource];

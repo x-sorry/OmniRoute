@@ -11112,6 +11112,70 @@ paths:
       responses:
         "200":
           description: OK
+  /api/x-sorry/v1/catalogue/sync:
+    post:
+      x-loopback-only: true
+      tags: [x-sorry Unified Gateway]
+      summary: Synchronise OpenCode and Hermes model catalogues
+      description: Imports models.dev metadata, the FreeLLMAPI signed monthly feed after pinned Ed25519 verification, conservative curated free-tier evidence, and models exposed by active connected OmniRoute providers. Zero price never proves free access.
+      responses:
+        "200":
+          description: Catalogue synchronisation counts and observation timestamp
+        "502":
+          description: Public catalogue source unavailable
+  /api/x-sorry/v1/accounts/sync:
+    post:
+      x-loopback-only: true
+      tags: [x-sorry Unified Gateway]
+      summary: Synchronise active OmniRoute provider connections
+      description: Mirrors non-secret connection metadata into the x-sorry account registry. Never reads or returns credential material.
+      responses:
+        "200":
+          description: Number of mirrored accounts
+  /api/x-sorry/v1/inference:
+    post:
+      x-loopback-only: true
+      tags: [x-sorry Unified Gateway]
+      summary: Run an entitlement-gated chat completion
+      description: Non-streaming OpenAI Chat Completions request. Each attempt is strictly pinned to one active provider connection, and bounded retries only consider other accounts with explicit model entitlement and healthy quota/connection state. Requires management authentication.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelId, messages]
+              properties:
+                modelId:
+                  type: string
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [system, user, assistant]
+                      content:
+                        type: string
+                temperature:
+                  type: number
+                maxTokens:
+                  type: integer
+                maxHops:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+      responses:
+        "200":
+          description: Chat completion plus x_sorry routing metadata
+        "400":
+          description: Invalid request
+        "403":
+          description: Model access is unverified or entitlement is missing
+        "503":
+          description: No eligible account succeeded within the failover bound
   /api/x-sorry/v1/{resource}:
     get:
       x-loopback-only: true

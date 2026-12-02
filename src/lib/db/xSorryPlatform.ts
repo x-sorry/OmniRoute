@@ -6,6 +6,7 @@ export type XSorryProviderConnection = {
   id: string;
   provider: string;
   label: string;
+  authType: string | null;
   testStatus: string | null;
   lastHealthCheckAt: string | null;
   rateLimitedUntil: string | null;
@@ -14,7 +15,7 @@ export type XSorryProviderConnection = {
 export function listActiveXSorryProviderConnections(): XSorryProviderConnection[] {
   return getDbInstance()
     .prepare(
-      "SELECT id, provider, COALESCE(NULLIF(display_name, ''), NULLIF(name, ''), provider) AS label, test_status AS testStatus, last_health_check_at AS lastHealthCheckAt, rate_limited_until AS rateLimitedUntil, backoff_level AS backoffLevel FROM provider_connections WHERE is_active = 1 ORDER BY provider, label, id"
+      "SELECT id, provider, COALESCE(NULLIF(display_name, ''), NULLIF(name, ''), provider) AS label, auth_type AS authType, test_status AS testStatus, last_health_check_at AS lastHealthCheckAt, rate_limited_until AS rateLimitedUntil, backoff_level AS backoffLevel FROM provider_connections WHERE is_active = 1 ORDER BY provider, label, id"
     )
     .all() as XSorryProviderConnection[];
 }

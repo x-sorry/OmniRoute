@@ -17,6 +17,12 @@ const quotaCache = await import("@/domain/quotaCache");
 const platform = await import("@/lib/x-sorry/platform");
 const { saveXSorryEntitlement } = await import("@/lib/db/xSorryPlatform");
 const { POST: postPlatformResource } = await import("@/app/api/x-sorry/v1/[resource]/route");
+const { POST: postInference } = await import("@/app/api/x-sorry/v1/inference/route");
+const { AUTHZ_HEADER_PEER_LOCALITY } = await import("@/server/authz/headers");
+const loopbackHeaders = {
+  "content-type": "application/json",
+  [AUTHZ_HEADER_PEER_LOCALITY]: "loopback",
+};
 
 test.after(() => {
   quotaCache.__clearForTests();
@@ -165,7 +171,7 @@ test("failover preview also excludes natively unhealthy and rate-limited connect
   const requestFailover = async () => {
     const request = new Request("http://127.0.0.1/api/x-sorry/v1/failover", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: loopbackHeaders,
       body: JSON.stringify({
         candidates: [{ modelId, accountId: connection.id, priority: 1 }],
         maxHops: 3,
@@ -203,4 +209,135 @@ test("failover preview also excludes natively unhealthy and rate-limited connect
     },
   });
   assert.equal(await requestFailover(), null);
+});
+
+test("inference pins the entitled account and retries only the next eligible account", async () => {
+  const first = await providersDb.createProviderConnection({
+    provider: "openai",
+    authType: "apikey",
+    name: "x-sorry-inference-first",
+    apiKey: "sk-x-sorry-inference-first",
+    isActive: true,
+    testStatus: "active",
+    providerSpecificData: {},
+  });
+  const second = await providersDb.createProviderConnection({
+    provider: "openai",
+    authType: "apikey",
+    name: "x-sorry-inference-second",
+    apiKey: "sk-x-sorry-inference-second",
+    isActive: true,
+    testStatus: "active",
+    providerSpecificData: {},
+  });
+  assert.ok(first?.id);
+  assert.ok(second?.id);
+
+  const modelId = "opencode:openai/gpt-4o";
+  platform.importCatalogue("opencode", [
+    {
+      id: modelId,
+      provider: "openai",
+      model: "openai/gpt-4o",
+      access: "api-paid",
+      provenance: {
+        source: "inference integration test",
+        observedAt: new Date().toISOString(),
+        importedBy: "operator",
+      },
+    },
+  ]);
+  platform.syncAccountsFromConnections();
+  const accounts = platform
+    .listAccounts()
+    .filter((account) => [first.id, second.id].includes(account.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  assert.equal(accounts.length, 2);
+  for (const account of accounts) {
+    platform.setEntitlement({
+      accountId: account.id,
+      modelId,
+      granted: true,
+      source: "test fixture entitlement",
+    });
+  }
+
+  const originalFetch = globalThis.fetch;
+  const attempted: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    assert.match(url, /\/v1\/chat\/completions$/);
+    const headers = new Headers(init?.headers);
+    const pinned = headers.get("x-omniroute-connection");
+    assert.ok(pinned);
+    attempted.push(pinned);
+    const requestBody = JSON.parse(String(init?.body)) as { model: string; stream: boolean };
+    assert.equal(requestBody.model, "openai/gpt-4o");
+    assert.equal(requestBody.stream, false);
+    if (pinned === accounts[0].id) {
+      return new Response(JSON.stringify({ error: { message: "rate limited" } }), {
+        status: 429,
+        headers: loopbackHeaders,
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        id: "chatcmpl-x-sorry-test",
+        model: "openai/gpt-4o",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "inference passed" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const request = new Request("http://127.0.0.1/api/x-sorry/v1/inference", {
+      method: "POST",
+      headers: loopbackHeaders,
+      body: JSON.stringify({
+        modelId,
+        messages: [{ role: "user", content: "test" }],
+        maxHops: 2,
+      }),
+    });
+    const response = await postInference(request);
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = (await response.json()) as {
+      choices: Array<{ message: { content: string } }>;
+      x_sorry: { selectedAccountId: string; failoverHops: number };
+    };
+    assert.equal(result.choices[0]?.message.content, "inference passed");
+    assert.equal(result.x_sorry.selectedAccountId, accounts[1].id);
+    assert.equal(result.x_sorry.failoverHops, 1);
+    assert.deepEqual(attempted, [accounts[0].id, accounts[1].id]);
+    assert.equal(
+      platform.listHealth().find((entry) => entry.accountId === accounts[0].id)?.state,
+      "degraded"
+    );
+    assert.equal(
+      platform.listHealth().find((entry) => entry.accountId === accounts[1].id)?.state,
+      "healthy"
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("x-sorry management routes reject requests without trusted loopback locality", async () => {
+  const request = new Request("http://127.0.0.1/api/x-sorry/v1/accounts", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const response = await postPlatformResource(request, {
+    params: Promise.resolve({ resource: "accounts" }),
+  });
+  assert.equal(response.status, 403);
 });

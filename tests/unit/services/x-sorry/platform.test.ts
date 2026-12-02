@@ -7,6 +7,8 @@ import {
   isCallable,
   listActiveProviderConnections,
   listCatalogue,
+  listHealth,
+  syncAccountsFromConnections,
   resetPlatformStateForTests,
   setEntitlement,
   setHealth,
@@ -16,6 +18,7 @@ import {
 import { saveXSorryAccount, saveXSorryEntitlement } from "@/lib/db/xSorryPlatform";
 import { getDbInstance } from "@/lib/db/core";
 import { setQuotaCache } from "@/domain/quotaCache";
+import { AUTHZ_HEADER_PEER_LOCALITY } from "@/server/authz/headers";
 import { GET as getPlatformResource } from "@/app/api/x-sorry/v1/[resource]/route";
 const provenance = {
   source: "operator import",
@@ -23,14 +26,20 @@ const provenance = {
   importedBy: "operator" as const,
 };
 const seededConnectionIds = new Set<string>();
-function seedProviderConnection(id: string, provider: string, active = true): void {
+function seedProviderConnection(
+  id: string,
+  provider: string,
+  active = true,
+  authType: string | null = null,
+  testStatus: string | null = null
+): void {
   seededConnectionIds.add(id);
   const now = new Date().toISOString();
   getDbInstance()
     .prepare(
-      "INSERT INTO provider_connections (id, provider, name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT INTO provider_connections (id, provider, name, auth_type, test_status, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     )
-    .run(id, provider, `Test ${id}`, active ? 1 : 0, now, now);
+    .run(id, provider, `Test ${id}`, authType, testStatus, active ? 1 : 0, now, now);
 }
 afterEach(() => {
   resetPlatformStateForTests();
@@ -48,6 +57,7 @@ describe("x-sorry platform entitlement and routing", () => {
         id: "known",
         provider: "p",
         label: "Test known",
+        authType: null,
         testStatus: null,
         lastHealthCheckAt: null,
         rateLimitedUntil: null,
@@ -116,7 +126,10 @@ describe("x-sorry platform entitlement and routing", () => {
       },
     });
 
-    const response = await getPlatformResource(undefined as unknown as Request, {
+    const request = new Request("http://127.0.0.1/api/x-sorry/v1/quotas", {
+      headers: { [AUTHZ_HEADER_PEER_LOCALITY]: "loopback" },
+    });
+    const response = await getPlatformResource(request, {
       params: Promise.resolve({ resource: "quotas" }),
     });
     assert.equal(response.status, 200);
@@ -314,4 +327,43 @@ describe("x-sorry platform entitlement and routing", () => {
     saveXSorryAccount({ ...account, enabled: false });
     assert.equal(isCallable("p/model", "a1"), false);
   });
+});
+
+it("blocks providers flagged avoid or ambiguous even if an operator grants an entitlement", () => {
+  seedProviderConnection("tos-avoid", "agy");
+  importCatalogue("opencode", [
+    {
+      id: "opencode:agy/example-model",
+      provider: "agy",
+      model: "agy/example-model",
+      access: "free",
+      provenance,
+    },
+  ]);
+  upsertAccount({
+    id: "tos-avoid",
+    provider: "agy",
+    label: "Restricted provider",
+    authMode: "manual",
+    enabled: true,
+  });
+  setEntitlement({
+    accountId: "tos-avoid",
+    modelId: "opencode:agy/example-model",
+    granted: true,
+    source: "operator override test",
+  });
+  assert.equal(isCallable("opencode:agy/example-model", "tos-avoid"), false);
+});
+
+it("syncs active OAuth connections without exposing credential fields", () => {
+  seedProviderConnection("oauth-sync", "openai", true, "oauth", "active");
+  const account = syncAccountsFromConnections().find((entry) => entry.id === "oauth-sync");
+  assert.equal(account?.authMode, "provider-supported-oauth");
+  assert.equal(account?.enabled, true);
+  assert.equal(listHealth().find((entry) => entry.accountId === "oauth-sync")?.state, "healthy");
+  const connection = listActiveProviderConnections().find((entry) => entry.id === "oauth-sync");
+  assert.equal(connection?.authType, "oauth");
+  assert.equal("apiKey" in (connection ?? {}), false);
+  assert.equal("accessToken" in (connection ?? {}), false);
 });

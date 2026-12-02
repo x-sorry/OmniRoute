@@ -1,3 +1,4 @@
+import { FREE_TIER_TOS } from "@omniroute/open-sse/config/freeTierCatalog.ts";
 import {
   clearXSorryPlatformForTests,
   getXSorryCallableAccountIds,
@@ -31,6 +32,14 @@ export interface ModelEntry {
   displayName?: string;
   access: AccessKind;
   requiredTier?: string;
+  /** Provider-reported free-tier limits; null means the source did not publish a value. */
+  limits?: { rpm?: number | null; rpd?: number | null; tpm?: number | null; tpd?: number | null };
+  monthlyTokenBudget?: string | null;
+  contextWindow?: number | null;
+  speedRank?: number;
+  intelligenceRank?: number;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
   provenance: Provenance;
   notes?: string;
 }
@@ -115,6 +124,8 @@ function canCall(modelId: string, accountId: string): boolean {
     (model.access !== "subscription-required" || grant.tier === model.requiredTier) &&
     model.access !== "unavailable" &&
     model.access !== "unknown" &&
+    FREE_TIER_TOS[model.provider] !== "avoid" &&
+    FREE_TIER_TOS[model.provider] !== "ambiguous" &&
     (!grant.expiresAt || Date.parse(grant.expiresAt) > Date.now())
   );
 }
@@ -184,6 +195,13 @@ export function importCatalogue(
       displayName: raw.displayName,
       access: raw.access,
       requiredTier: raw.requiredTier,
+      limits: raw.limits,
+      monthlyTokenBudget: raw.monthlyTokenBudget,
+      contextWindow: raw.contextWindow,
+      speedRank: raw.speedRank,
+      intelligenceRank: raw.intelligenceRank,
+      supportsVision: raw.supportsVision,
+      supportsTools: raw.supportsTools,
       provenance,
       notes: raw.notes,
     };
@@ -207,6 +225,47 @@ export function getCallableAccountIds(modelId: string): string[] | null {
 export function listActiveProviderConnections() {
   return listActiveXSorryProviderConnections();
 }
+
+/** Mirror active OmniRoute connection metadata without reading credential fields. */
+export function syncAccountsFromConnections(): ProviderAccount[] {
+  const existingAccounts = new Map(listAccounts().map((account) => [account.id, account]));
+  const syncedIds = new Set<string>();
+  const existingHealth = new Map(
+    listHealth().map((entry) => [pair(entry.accountId, entry.provider), entry])
+  );
+  for (const connection of listActiveXSorryProviderConnections()) {
+    syncedIds.add(connection.id);
+    const existing = existingAccounts.get(connection.id);
+    const authMode: ProviderAccount["authMode"] = connection.authType
+      ?.toLowerCase()
+      .includes("oauth")
+      ? "provider-supported-oauth"
+      : connection.authType
+        ? "documented-api-key"
+        : (existing?.authMode ?? "manual");
+    upsertAccount({
+      id: connection.id,
+      provider: connection.provider,
+      label: connection.label,
+      authMode,
+      enabled: existing?.enabled ?? true,
+      createdAt: existing?.createdAt,
+    });
+    const healthKey = pair(connection.id, connection.provider);
+    const healthEntry = existingHealth.get(healthKey);
+    if (!healthEntry || (healthEntry.state === "unknown" && connection.testStatus === "active")) {
+      setHealth({
+        accountId: connection.id,
+        provider: connection.provider,
+        state: connection.testStatus === "active" ? "healthy" : "unknown",
+        consecutiveFailures: 0,
+        checkedAt: now(),
+      });
+    }
+  }
+  return listAccounts().filter((account) => syncedIds.has(account.id));
+}
+
 export function upsertAccount(
   input: Omit<ProviderAccount, "createdAt"> & { createdAt?: string }
 ): ProviderAccount {
