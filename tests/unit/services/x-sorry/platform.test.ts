@@ -15,6 +15,8 @@ import {
 } from "@/lib/x-sorry/platform";
 import { saveXSorryAccount, saveXSorryEntitlement } from "@/lib/db/xSorryPlatform";
 import { getDbInstance } from "@/lib/db/core";
+import { setQuotaCache } from "@/domain/quotaCache";
+import { GET as getPlatformResource } from "@/app/api/x-sorry/v1/[resource]/route";
 const provenance = {
   source: "operator import",
   observedAt: new Date().toISOString(),
@@ -95,6 +97,60 @@ describe("x-sorry platform entitlement and routing", () => {
       }).id,
       "known"
     );
+  });
+  it("returns live provider quota snapshots without inventing unknown percentages", async () => {
+    seedProviderConnection("quota-live", "p");
+    upsertAccount({
+      id: "quota-live",
+      provider: "p",
+      label: "Quota live",
+      authMode: "manual",
+      enabled: true,
+    });
+    setQuotaCache("quota-live", "p", {
+      weekly: {
+        remainingPercentage: 0,
+        resetAt: null,
+        fractionReported: false,
+        displayName: "Weekly",
+      },
+    });
+
+    const response = await getPlatformResource(undefined as unknown as Request, {
+      params: Promise.resolve({ resource: "quotas" }),
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      items: unknown[];
+      live: Array<{
+        accountId: string;
+        provider: string;
+        fresh: boolean;
+        exhausted: boolean;
+        windows: Array<{
+          displayName: string;
+          remainingPercentage: number;
+          fractionReported: boolean;
+        }>;
+      }>;
+    };
+    assert.equal(body.items.length, 0);
+    assert.equal(body.live.length, 1);
+    assert.equal(body.live[0].accountId, "quota-live");
+    assert.equal(body.live[0].provider, "p");
+    assert.equal(body.live[0].fresh, true);
+    assert.equal(body.live[0].exhausted, false);
+    assert.deepEqual(body.live[0].windows, [
+      {
+        window: "weekly",
+        displayName: "Weekly",
+        remainingPercentage: 0,
+        fractionReported: false,
+        resetAt: null,
+        observedAt: body.live[0].windows[0].observedAt,
+        windowSeconds: null,
+      },
+    ]);
   });
   it("never treats catalogue presence as callable", () => {
     importCatalogue("opencode", [
