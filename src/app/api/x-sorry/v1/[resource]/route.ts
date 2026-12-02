@@ -208,13 +208,26 @@ export async function POST(request: Request, context: Context) {
         return NextResponse.json({ item: setQuota(body as never) }, { status: 201 });
       case "health":
         return NextResponse.json({ item: setHealth(body as never) }, { status: 201 });
-      case "failover":
-        return NextResponse.json({
-          selected: chooseFailover(
-            body.candidates as never[],
-            typeof body.maxHops === "number" ? body.maxHops : 3
-          ),
-        });
+      case "failover": {
+        const connectionsById = new Map(
+          listActiveProviderConnections().map((connection) => [connection.id, connection])
+        );
+        const selected = chooseFailover(
+          body.candidates as never[],
+          typeof body.maxHops === "number" ? body.maxHops : 3,
+          (candidate) => {
+            const connection = connectionsById.get(candidate.accountId);
+            if (!connection) return false;
+            if (connection.testStatus && connection.testStatus !== "active") return false;
+            if (connection.rateLimitedUntil) {
+              const unavailableUntil = Date.parse(connection.rateLimitedUntil);
+              if (!Number.isFinite(unavailableUntil) || unavailableUntil > Date.now()) return false;
+            }
+            return getLiveQuotaSnapshot(candidate.accountId)?.exhausted !== true;
+          }
+        );
+        return NextResponse.json({ selected });
+      }
       default:
         return error("Unknown resource", 404);
     }

@@ -363,7 +363,8 @@ export function listHealth(): Health[] {
 }
 export function chooseFailover(
   candidates: FailoverCandidate[],
-  maxHops = 3
+  maxHops = 3,
+  runtimeEligible?: (candidate: FailoverCandidate) => boolean
 ): FailoverCandidate | null {
   refreshState();
   if (!Number.isInteger(maxHops) || maxHops < 1 || maxHops > 10)
@@ -388,6 +389,7 @@ export function chooseFailover(
   let inspected = 0;
   for (const candidate of ordered) {
     if (inspected++ >= maxHops) break;
+    if (runtimeEligible && !runtimeEligible(candidate)) continue;
     if (!canCall(candidate.modelId, candidate.accountId)) continue;
     const account = accounts.get(candidate.accountId)!;
     const status = health.get(pair(candidate.accountId, account.provider));
