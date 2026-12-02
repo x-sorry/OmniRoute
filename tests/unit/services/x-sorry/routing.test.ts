@@ -271,9 +271,26 @@ test("inference pins the entitled account and retries only the next eligible acc
     const pinned = headers.get("x-omniroute-connection");
     assert.ok(pinned);
     attempted.push(pinned);
-    const requestBody = JSON.parse(String(init?.body)) as { model: string; stream: boolean };
+    const requestBody = JSON.parse(String(init?.body)) as {
+      model: string;
+      stream: boolean;
+      temperature?: number;
+      top_p?: number;
+      presence_penalty?: number;
+      frequency_penalty?: number;
+      stop?: string[];
+      seed?: number;
+      max_tokens?: number;
+    };
     assert.equal(requestBody.model, "openai/gpt-4o");
     assert.equal(requestBody.stream, false);
+    assert.equal(requestBody.temperature, 0.4);
+    assert.equal(requestBody.top_p, 0.8);
+    assert.equal(requestBody.presence_penalty, 0.2);
+    assert.equal(requestBody.frequency_penalty, 0.3);
+    assert.deepEqual(requestBody.stop, ["END"]);
+    assert.equal(requestBody.seed, 42);
+    assert.equal(requestBody.max_tokens, 512);
     if (pinned === accounts[0].id) {
       return new Response(JSON.stringify({ error: { message: "rate limited" } }), {
         status: 429,
@@ -304,6 +321,13 @@ test("inference pins the entitled account and retries only the next eligible acc
       body: JSON.stringify({
         modelId,
         messages: [{ role: "user", content: "test" }],
+        temperature: 0.4,
+        topP: 0.8,
+        presencePenalty: 0.2,
+        frequencyPenalty: 0.3,
+        stop: ["END"],
+        seed: 42,
+        maxTokens: 512,
         maxHops: 2,
       }),
     });

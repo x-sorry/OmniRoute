@@ -136,6 +136,12 @@ export default function XSorryPlatformPage() {
   const [modelSearch, setModelSearch] = useState("");
   const [inferenceModelId, setInferenceModelId] = useState("");
   const [inferencePrompt, setInferencePrompt] = useState("");
+  const [inferenceSystemPrompt, setInferenceSystemPrompt] = useState("");
+  const [inferenceTemperature, setInferenceTemperature] = useState("0.7");
+  const [inferenceMaxTokens, setInferenceMaxTokens] = useState("2048");
+  const [inferenceMessages, setInferenceMessages] = useState<
+    Array<{ role: "user" | "assistant"; content: string }>
+  >([]);
   const [inferenceOutput, setInferenceOutput] = useState("");
   const [inferenceMeta, setInferenceMeta] = useState("");
   const [classificationModelId, setClassificationModelId] = useState("");
@@ -320,12 +326,22 @@ export default function XSorryPlatformPage() {
     setNotice("");
     setInferenceOutput("");
     setInferenceMeta("");
+    const userMessage = inferencePrompt.trim();
+    const messages = [
+      ...(inferenceSystemPrompt.trim()
+        ? [{ role: "system" as const, content: inferenceSystemPrompt.trim() }]
+        : []),
+      ...inferenceMessages,
+      { role: "user" as const, content: userMessage },
+    ];
     try {
       const result = await api<Record<string, unknown>>("inference", {
         method: "POST",
         body: JSON.stringify({
           modelId: selectedInferenceModel.id,
-          messages: [{ role: "user", content: inferencePrompt.trim() }],
+          messages,
+          temperature: Number(inferenceTemperature),
+          maxTokens: Number(inferenceMaxTokens),
           maxHops: 3,
         }),
       });
@@ -336,6 +352,16 @@ export default function XSorryPlatformPage() {
       setInferenceOutput(
         typeof message?.content === "string" ? message.content : JSON.stringify(result, null, 2)
       );
+      const assistantContent =
+        typeof message?.content === "string" ? message.content : JSON.stringify(result, null, 2);
+      setInferenceMessages((previous) =>
+        [
+          ...previous,
+          { role: "user" as const, content: userMessage },
+          { role: "assistant" as const, content: assistantContent },
+        ].slice(-40)
+      );
+      setInferencePrompt("");
       setInferenceMeta(JSON.stringify(result.x_sorry ?? {}, null, 2));
       setNotice("Inference completed through the selected provider account.");
     } catch (cause) {
@@ -838,13 +864,20 @@ export default function XSorryPlatformPage() {
 
       <Card
         title="Inference playground"
-        subtitle="Send a real non-streaming chat request through a verified account. The selected provider connection is strictly pinned; bounded retries move only to other explicitly eligible accounts."
+        subtitle="Multi-turn chat with a system prompt and sampling controls. Requests use a verified, strictly pinned provider connection with bounded eligible-account retries."
       >
         <div className="grid gap-3">
           <Select
             label="Model"
             value={inferenceModelId}
-            onChange={(event) => setInferenceModelId(event.target.value)}
+            onChange={(event) => {
+              if (event.target.value !== inferenceModelId) {
+                setInferenceMessages([]);
+                setInferenceOutput("");
+                setInferenceMeta("");
+              }
+              setInferenceModelId(event.target.value);
+            }}
             options={filteredModels.map((model) => ({
               value: model.id,
               label: `${model.ecosystem} · ${model.displayName || model.id} · ${model.access}${model.monthlyTokenBudget ? ` · ${model.monthlyTokenBudget}` : ""}`,
@@ -853,16 +886,86 @@ export default function XSorryPlatformPage() {
             disabled={!data.models.length}
           />
           <Textarea
-            label="Prompt"
-            rows={4}
+            label="System prompt (optional)"
+            rows={2}
+            value={inferenceSystemPrompt}
+            onChange={(event) => setInferenceSystemPrompt(event.target.value)}
+            placeholder="Set the assistant behaviour for this conversation…"
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Temperature (0–2)"
+              type="number"
+              min="0"
+              max="2"
+              step="0.1"
+              value={inferenceTemperature}
+              onChange={(event) => setInferenceTemperature(event.target.value)}
+            />
+            <Input
+              label="Max output tokens"
+              type="number"
+              min="1"
+              max="32768"
+              value={inferenceMaxTokens}
+              onChange={(event) => setInferenceMaxTokens(event.target.value)}
+            />
+          </div>
+          {inferenceMessages.length > 0 && (
+            <div className="rounded-lg border border-border p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                  Conversation · {inferenceMessages.length / 2} turns
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setInferenceMessages([]);
+                    setInferenceOutput("");
+                    setInferenceMeta("");
+                  }}
+                >
+                  Clear chat
+                </Button>
+              </div>
+              <div className="max-h-80 space-y-3 overflow-y-auto">
+                {inferenceMessages.map((message, index) => (
+                  <div
+                    key={`${index}-${message.role}`}
+                    className="rounded-md bg-surface-secondary p-3"
+                  >
+                    <p className="mb-1 text-xs font-semibold uppercase text-text-muted">
+                      {message.role}
+                    </p>
+                    <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <Textarea
+            label="Message"
+            rows={3}
             value={inferencePrompt}
             onChange={(event) => setInferencePrompt(event.target.value)}
-            placeholder="Write a prompt to send through the selected provider account…"
+            placeholder="Write your next message…"
           />
           <div>
             <Button
               size="sm"
-              disabled={busy || !selectedInferenceModel || !inferencePrompt.trim()}
+              disabled={
+                busy ||
+                !selectedInferenceModel ||
+                !inferencePrompt.trim() ||
+                !Number.isFinite(Number(inferenceTemperature)) ||
+                Number(inferenceTemperature) < 0 ||
+                Number(inferenceTemperature) > 2 ||
+                !Number.isInteger(Number(inferenceMaxTokens)) ||
+                Number(inferenceMaxTokens) < 1 ||
+                Number(inferenceMaxTokens) > 32768
+              }
               loading={busy}
               onClick={() => void runInference()}
             >

@@ -31,6 +31,11 @@ const schema = z
       .min(1)
       .max(100),
     temperature: z.number().min(0).max(2).optional(),
+    topP: z.number().gt(0).lte(1).optional(),
+    presencePenalty: z.number().min(-2).max(2).optional(),
+    frequencyPenalty: z.number().min(-2).max(2).optional(),
+    stop: z.union([z.string().max(1000), z.array(z.string().max(100)).min(1).max(4)]).optional(),
+    seed: z.number().int().min(-2147483648).max(2147483647).optional(),
     maxTokens: z.number().int().min(1).max(32768).optional(),
     maxHops: z.number().int().min(1).max(10).optional(),
   })
@@ -121,6 +126,13 @@ export async function POST(request: Request) {
           messages: body.messages,
           stream: false,
           ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
+          ...(body.topP !== undefined ? { top_p: body.topP } : {}),
+          ...(body.presencePenalty !== undefined ? { presence_penalty: body.presencePenalty } : {}),
+          ...(body.frequencyPenalty !== undefined
+            ? { frequency_penalty: body.frequencyPenalty }
+            : {}),
+          ...(body.stop !== undefined ? { stop: body.stop } : {}),
+          ...(body.seed !== undefined ? { seed: body.seed } : {}),
           ...(body.maxTokens !== undefined ? { max_tokens: body.maxTokens } : {}),
         }),
         signal: AbortSignal.timeout(120_000),

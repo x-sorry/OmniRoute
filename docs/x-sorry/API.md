@@ -15,7 +15,7 @@ should stay on the local trusted interface.
 - GET/POST quotas (manual records plus read-only live snapshots from OmniRoute's existing quota cache; freshness and unknown windows are explicit)
 - GET/POST health
 - POST failover (bounded dry-run selection)
-- POST inference (non-streaming OpenAI Chat Completions request, strict connection pinning and bounded account retry; returns x_sorry routing metadata)
+- POST inference (OpenAI Chat Completions request with multi-turn messages, system prompt, temperature, top-p, presence/frequency penalties, stop sequences, seed and output-token limit; strict connection pinning and bounded account retry; returns x_sorry routing metadata)
 
 `GET /quotas` returns operator-entered `items` and a `live` array sourced from existing provider quota fetchers and persisted snapshots. It does not trigger provider requests. Each live record includes its observation time, five-minute freshness flag, exhaustion state and reported windows; a window marked unreported is shown as unknown, never as zero remaining.
 

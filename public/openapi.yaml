@@ -11161,8 +11161,34 @@ paths:
                         type: string
                 temperature:
                   type: number
+                  minimum: 0
+                  maximum: 2
+                topP:
+                  type: number
+                  exclusiveMinimum: 0
+                  maximum: 1
+                presencePenalty:
+                  type: number
+                  minimum: -2
+                  maximum: 2
+                frequencyPenalty:
+                  type: number
+                  minimum: -2
+                  maximum: 2
+                stop:
+                  oneOf:
+                    - type: string
+                    - type: array
+                      minItems: 1
+                      maxItems: 4
+                      items:
+                        type: string
+                seed:
+                  type: integer
                 maxTokens:
                   type: integer
+                  minimum: 1
+                  maximum: 32768
                 maxHops:
                   type: integer
                   minimum: 1
