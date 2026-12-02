@@ -44,6 +44,8 @@ export interface Entitlement {
   accountId: string;
   modelId: string;
   granted: boolean;
+  /** Exact named subscription tier; required for subscription-required models. */
+  tier?: string;
   source: string;
   checkedAt: string;
   expiresAt?: string;
@@ -107,6 +109,7 @@ function canCall(modelId: string, accountId: string): boolean {
     account?.enabled &&
     account.provider === model.provider &&
     grant?.granted === true &&
+    (model.access !== "subscription-required" || grant.tier === model.requiredTier) &&
     model.access !== "unavailable" &&
     model.access !== "unknown" &&
     (!grant.expiresAt || Date.parse(grant.expiresAt) > Date.now())
@@ -235,8 +238,11 @@ export function setEntitlement(input: Entitlement): Entitlement {
     throw new Error("Unknown provider account");
   if (typeof input.modelId !== "string" || !models.has(input.modelId))
     throw new Error("Unknown catalogue model");
-  if (accounts.get(input.accountId)?.provider !== models.get(input.modelId)?.provider)
+  const model = models.get(input.modelId)!;
+  if (accounts.get(input.accountId)?.provider !== model.provider)
     throw new Error("Account and model provider mismatch");
+  if (model.access === "subscription-required" && input.tier !== model.requiredTier)
+    throw new Error("Entitlement tier must exactly match the catalogue requiredTier");
   if (typeof input.source !== "string" || !input.source)
     throw new Error("Entitlement source is required");
   if (input.expiresAt && Number.isNaN(Date.parse(input.expiresAt)))
@@ -245,6 +251,7 @@ export function setEntitlement(input: Entitlement): Entitlement {
     accountId: input.accountId,
     modelId: input.modelId,
     granted: input.granted === true,
+    tier: input.tier,
     source: input.source,
     checkedAt: input.checkedAt || now(),
     expiresAt: input.expiresAt,

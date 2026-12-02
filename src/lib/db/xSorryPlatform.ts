@@ -91,7 +91,11 @@ export function getXSorryCallableAccountIds(modelId: string): string[] | null {
   const modelRow = db.prepare("SELECT data_json FROM x_sorry_models WHERE id=?").get(modelId) as
     Row | undefined;
   if (!modelRow) return null;
-  const model = JSON.parse(modelRow.data_json) as { provider: string; access: string };
+  const model = JSON.parse(modelRow.data_json) as {
+    provider: string;
+    access: string;
+    requiredTier?: string;
+  };
   if (model.access === "unknown" || model.access === "unavailable") return [];
   const rows = db
     .prepare(
@@ -104,12 +108,14 @@ export function getXSorryCallableAccountIds(modelId: string): string[] | null {
       const account = JSON.parse(row.account_json) as { provider: string; enabled: boolean };
       const entitlement = JSON.parse(row.entitlement_json) as {
         granted: boolean;
+        tier?: string;
         expiresAt?: string;
       };
       return (
         account.enabled === true &&
         account.provider === model.provider &&
         entitlement.granted === true &&
+        (model.access !== "subscription-required" || entitlement.tier === model.requiredTier) &&
         (!entitlement.expiresAt || Date.parse(entitlement.expiresAt) > nowMs)
       );
     })

@@ -1,10 +1,12 @@
 # x-sorry unified API
 
 OmniRoute's existing inference API surface remains the data plane. This extension adds a
-management-authenticated control plane under /api/x-sorry/v1 for the separate OpenCode and
-Hermes catalogues, provider-account metadata, explicit access entitlements, quota/health
-state and deterministic failover decisions. It does not replace or duplicate the existing
-chat/completions or messages execution endpoints.
+control plane under /api/x-sorry/v1 for the separate OpenCode and Hermes catalogues,
+provider-account metadata, explicit access entitlements, quota/health state and deterministic
+failover decisions. It uses OmniRoute's management-auth policy and is strictly loopback-only.
+On a first-run install before a dashboard password is configured, loopback is the effective
+access boundary; once login is configured, standard management authentication applies. It
+does not replace or duplicate the existing chat/completions or messages execution endpoints.
 
 - GET/POST catalogue (separate OpenCode and Hermes imports)
 - GET/POST accounts
@@ -51,7 +53,9 @@ For routing enforcement, `accounts.id` must be the existing OmniRoute provider-c
 ID and `accounts.provider` must match its canonical provider ID. Do not put API keys, OAuth
 tokens, cookies or other secrets in this registry. Record a separately verified entitlement
 for that exact account/model pair, and record quota and health observations. An account with no explicit, unexpired entitlement is not
-callable. Unknown or unavailable catalogue rows are never selected for failover.
+callable. For `subscription-required` entries, the entitlement's `tier` must exactly match
+`requiredTier`; a different or missing tier is rejected and is also blocked at runtime. For
+example, `POST /api/x-sorry/v1/entitlements` with `{"accountId":"a1","modelId":"provider/model-id","granted":true,"tier":"Pro","source":"operator verified"}`. Unknown or unavailable catalogue rows are never selected for failover.
 
 Registry data is stored in SQLite through the domain persistence module and a versioned
 migration. Catalogue model IDs are entitlement-gated in upstream provider-credential

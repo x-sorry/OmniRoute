@@ -12,7 +12,7 @@ import {
   setQuota,
   upsertAccount,
 } from "@/lib/x-sorry/platform";
-import { saveXSorryAccount } from "@/lib/db/xSorryPlatform";
+import { saveXSorryAccount, saveXSorryEntitlement } from "@/lib/db/xSorryPlatform";
 const provenance = {
   source: "operator import",
   observedAt: new Date().toISOString(),
@@ -47,10 +47,33 @@ describe("x-sorry platform entitlement and routing", () => {
     });
     assert.equal("apiKey" in account, false);
     assert.equal(isCallable("p/model", "a1"), false);
+    assert.throws(
+      () =>
+        setEntitlement({
+          accountId: "a1",
+          modelId: "p/model",
+          granted: true,
+          tier: "Plus",
+          source: "operator verified",
+          checkedAt: new Date().toISOString(),
+        }),
+      /exactly match/
+    );
+    assert.equal(isCallable("p/model", "a1"), false);
+    saveXSorryEntitlement({
+      accountId: "a1",
+      modelId: "p/model",
+      granted: true,
+      tier: "Plus",
+      source: "untrusted import",
+      checkedAt: new Date().toISOString(),
+    });
+    assert.deepEqual(getCallableAccountIds("p/model"), []);
     setEntitlement({
       accountId: "a1",
       modelId: "p/model",
       granted: true,
+      tier: "Pro",
       source: "operator verified",
       checkedAt: new Date().toISOString(),
     });

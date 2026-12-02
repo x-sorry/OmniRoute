@@ -11117,7 +11117,7 @@ paths:
       x-loopback-only: true
       tags: [x-sorry Unified Gateway]
       summary: Read the OpenCode/Hermes catalogue, accounts, entitlements, quotas or health
-      description: Management-authenticated resource listing.
+      description: Uses OmniRoute management auth policy and is strictly loopback-only; first-run open mode still relies on the loopback boundary.
       parameters:
         - name: resource
           in: path
@@ -11138,7 +11138,7 @@ paths:
       x-loopback-only: true
       tags: [x-sorry Unified Gateway]
       summary: Import catalogue data or update accounts, entitlements, quota and health records
-      description: Management-authenticated. No credentials are accepted in these payloads.
+      description: Uses OmniRoute management auth policy and is strictly loopback-only. No credentials are accepted in these payloads.
       parameters:
         - name: resource
           in: path

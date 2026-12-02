@@ -71,6 +71,7 @@ const schemas: Record<string, z.ZodTypeAny> = {
       accountId: z.string().min(1),
       modelId: z.string().min(1),
       granted: z.boolean(),
+      tier: z.string().min(1).max(100).optional(),
       source: z.string().min(1).max(200),
       checkedAt: z.string().optional(),
       expiresAt: z.string().optional(),
