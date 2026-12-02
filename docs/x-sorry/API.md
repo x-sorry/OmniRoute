@@ -62,7 +62,9 @@ migration. Catalogue model IDs are entitlement-gated in upstream provider-creden
 selection; models not imported into either catalogue retain normal OmniRoute routing.
 OmniRoute's existing provider health, quota and retry systems remain responsible for the
 inference data plane. The x-sorry quota/health records currently support management reporting
-and bounded failover decisions; automatic provider-specific ingestion and use of those
-records inside retry execution are not implemented yet. An operator UI and automatic
-catalogue source adapters also remain before this can be called a complete production
-gateway.
+and bounded failover decisions; they are not yet wired into retry execution. The operator
+dashboard is available at `/dashboard/api-endpoints/x-sorry`. Automatic provider-specific
+quota ingestion, catalogue source adapters and execution-time failover orchestration remain
+future work; the failover endpoint currently provides a bounded, deterministic selection
+preview only. This is a usable local control-plane slice, not yet a complete replacement for
+every feature in either upstream project.

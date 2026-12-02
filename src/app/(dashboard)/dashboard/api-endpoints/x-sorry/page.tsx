@@ -1,0 +1,697 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { PageHeader } from "@omniroute/ui-kit/page-header";
+import { Badge, Button, Card, Input, Select, Textarea } from "@/shared/components";
+
+type Model = {
+  id: string;
+  ecosystem: "opencode" | "hermes";
+  provider: string;
+  access: string;
+  requiredTier?: string;
+};
+type Account = { id: string; provider: string; label: string; authMode: string; enabled: boolean };
+type Entitlement = {
+  accountId: string;
+  modelId: string;
+  granted: boolean;
+  tier?: string;
+  source: string;
+};
+type Quota = {
+  accountId: string;
+  provider: string;
+  requestsRemaining?: number;
+  tokensRemaining?: number;
+};
+type Health = { accountId: string; provider: string; state: string; consecutiveFailures: number };
+type Snapshot = {
+  models: Model[];
+  accounts: Account[];
+  entitlements: Entitlement[];
+  quotas: Quota[];
+  health: Health[];
+};
+
+const EXAMPLE = JSON.stringify(
+  {
+    ecosystem: "opencode",
+    items: [
+      {
+        id: "provider/model-id",
+        provider: "provider",
+        model: "model-id",
+        access: "subscription-required",
+        requiredTier: "Pro",
+        provenance: {
+          source: "official public catalogue",
+          sourceUrl: "https://provider.example/models",
+          observedAt: new Date().toISOString(),
+          importedBy: "public-catalogue",
+        },
+      },
+    ],
+  },
+  null,
+  2
+);
+
+async function api<T>(resource: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/x-sorry/v1/${resource}`, {
+    cache: "no-store",
+    ...init,
+    headers: { "content-type": "application/json", ...init?.headers },
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = typeof body?.error === "string" ? body.error : body?.error?.message;
+    throw new Error(detail || `Request failed (HTTP ${response.status})`);
+  }
+  return body as T;
+}
+
+function optionalNumber(value: string): number | undefined {
+  if (!value.trim()) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+}
+
+export default function XSorryPlatformPage() {
+  const [data, setData] = useState<Snapshot>({
+    models: [],
+    accounts: [],
+    entitlements: [],
+    quotas: [],
+    health: [],
+  });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [catalogueJson, setCatalogueJson] = useState(EXAMPLE);
+
+  const [accountId, setAccountId] = useState("");
+  const [provider, setProvider] = useState("");
+  const [label, setLabel] = useState("");
+  const [authMode, setAuthMode] = useState("manual");
+
+  const [grantAccount, setGrantAccount] = useState("");
+  const [grantModel, setGrantModel] = useState("");
+  const [grantTier, setGrantTier] = useState("");
+  const [grantSource, setGrantSource] = useState("operator verified");
+
+  const [quotaAccount, setQuotaAccount] = useState("");
+  const [requestsRemaining, setRequestsRemaining] = useState("");
+  const [tokensRemaining, setTokensRemaining] = useState("");
+  const [healthAccount, setHealthAccount] = useState("");
+  const [healthState, setHealthState] = useState("healthy");
+  const [failures, setFailures] = useState("0");
+
+  const [failoverModel, setFailoverModel] = useState("");
+  const [failoverMessage, setFailoverMessage] = useState("");
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [catalogue, accounts, entitlements, quotas, health] = await Promise.all([
+        api<{ items: Model[] }>("catalogue"),
+        api<{ items: Account[] }>("accounts"),
+        api<{ items: Entitlement[] }>("entitlements"),
+        api<{ items: Quota[] }>("quotas"),
+        api<{ items: Health[] }>("health"),
+      ]);
+      setData({
+        models: catalogue.items,
+        accounts: accounts.items,
+        entitlements: entitlements.items,
+        quotas: quotas.items,
+        health: health.items,
+      });
+      setGrantAccount((value) => value || accounts.items[0]?.id || "");
+      setQuotaAccount((value) => value || accounts.items[0]?.id || "");
+      setHealthAccount((value) => value || accounts.items[0]?.id || "");
+      setGrantModel((value) => value || catalogue.items[0]?.id || "");
+      setFailoverModel((value) => value || catalogue.items[0]?.id || "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load platform data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(refresh);
+  }, [refresh]);
+
+  const selectedModel = data.models.find((model) => model.id === grantModel);
+  const selectedQuotaAccount = data.accounts.find((account) => account.id === quotaAccount);
+  const selectedHealthAccount = data.accounts.find((account) => account.id === healthAccount);
+
+  async function submit(resource: string, payload: unknown, success: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api(resource, { method: "POST", body: JSON.stringify(payload) });
+      setNotice(success);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Request failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importCatalogue() {
+    try {
+      await submit("catalogue", JSON.parse(catalogueJson), "Catalogue imported.");
+    } catch {
+      setError("Catalogue JSON is invalid.");
+    }
+  }
+
+  async function previewFailover() {
+    const model = data.models.find((entry) => entry.id === failoverModel);
+    const candidates = model
+      ? data.accounts
+          .filter((account) => account.provider === model.provider)
+          .map((account, index) => ({
+            modelId: model.id,
+            accountId: account.id,
+            priority: index + 1,
+          }))
+      : [];
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ selected: { accountId: string; modelId: string } | null }>(
+        "failover",
+        {
+          method: "POST",
+          body: JSON.stringify({ candidates, maxHops: 3 }),
+        }
+      );
+      setFailoverMessage(
+        result.selected
+          ? `Selected account ${result.selected.accountId} for ${result.selected.modelId}.`
+          : "No eligible candidate. Check entitlement, health and remaining quota."
+      );
+      setNotice("Failover preview calculated. No inference request was sent.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not calculate failover.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        compact
+        title="Unified AI Platform"
+        description="OpenCode and Hermes catalogues, account entitlements, quota and health records, and deterministic failover."
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm text-text-muted">
+          <Badge variant="success" dot>
+            Loopback-only
+          </Badge>
+          <span>Catalogue presence never grants access.</span>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          icon="refresh-cw"
+          disabled={loading || busy}
+          onClick={() => void refresh()}
+        >
+          Refresh
+        </Button>
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-error/40 bg-error/5 px-4 py-3 text-sm text-error"
+        >
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-success/30 bg-success/5 px-4 py-3 text-sm text-success"
+        >
+          {notice}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {[
+          ["Models", data.models.length],
+          ["OpenCode", data.models.filter((model) => model.ecosystem === "opencode").length],
+          ["Hermes", data.models.filter((model) => model.ecosystem === "hermes").length],
+          ["Accounts", data.accounts.length],
+          ["Granted", data.entitlements.filter((entry) => entry.granted).length],
+        ].map(([name, count]) => (
+          <Card key={name} padding="sm">
+            <p className="text-xs text-text-muted">{name}</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">{loading ? "…" : count}</p>
+          </Card>
+        ))}
+      </div>
+
+      <Card
+        title="Import catalogue"
+        subtitle="Import OpenCode or Hermes model metadata with provenance. Never include keys, cookies or session data."
+      >
+        <Textarea
+          label="Catalogue JSON"
+          mono
+          rows={11}
+          value={catalogueJson}
+          onChange={(event) => setCatalogueJson(event.target.value)}
+        />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button disabled={busy || loading} loading={busy} onClick={() => void importCatalogue()}>
+            Import catalogue
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setCatalogueJson(EXAMPLE)}
+          >
+            Load example
+          </Button>
+        </div>
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card
+          title="Register provider account"
+          subtitle="The ID must be an existing OmniRoute provider-connection ID. Only non-secret metadata is stored."
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Provider connection ID"
+              mono
+              value={accountId}
+              onChange={(event) => setAccountId(event.target.value)}
+            />
+            <Input
+              label="Canonical provider ID"
+              value={provider}
+              onChange={(event) => setProvider(event.target.value)}
+              placeholder="e.g. openai"
+            />
+            <Input
+              label="Display label"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <Select
+              label="Authentication method"
+              value={authMode}
+              onChange={(event) => setAuthMode(event.target.value)}
+              options={[
+                { value: "manual", label: "Manual verification" },
+                { value: "documented-api-key", label: "Documented API key" },
+                { value: "provider-supported-oauth", label: "Provider-supported OAuth" },
+              ]}
+            />
+          </div>
+          <div className="mt-3">
+            <Button
+              size="sm"
+              disabled={busy || !accountId.trim() || !provider.trim() || !label.trim()}
+              loading={busy}
+              onClick={() =>
+                void submit(
+                  "accounts",
+                  {
+                    id: accountId.trim(),
+                    provider: provider.trim(),
+                    label: label.trim(),
+                    authMode,
+                    enabled: true,
+                  },
+                  "Account saved."
+                )
+              }
+            >
+              Save account
+            </Button>
+          </div>
+        </Card>
+
+        <Card
+          title="Grant entitlement"
+          subtitle="Subscription-required models need the exact named tier. No access is inferred from a subscription."
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select
+              label="Account"
+              value={grantAccount}
+              onChange={(event) => setGrantAccount(event.target.value)}
+              options={data.accounts.map((account) => ({
+                value: account.id,
+                label: account.label,
+              }))}
+              placeholder="Choose account"
+              disabled={!data.accounts.length}
+            />
+            <Select
+              label="Model"
+              value={grantModel}
+              onChange={(event) => setGrantModel(event.target.value)}
+              options={data.models.map((model) => ({
+                value: model.id,
+                label: `${model.ecosystem} · ${model.id}`,
+              }))}
+              placeholder="Choose model"
+              disabled={!data.models.length}
+            />
+            {selectedModel?.access === "subscription-required" && (
+              <Input
+                label={`Verified tier (required: ${selectedModel.requiredTier})`}
+                value={grantTier}
+                onChange={(event) => setGrantTier(event.target.value)}
+              />
+            )}
+            <Input
+              label="Verification source"
+              value={grantSource}
+              onChange={(event) => setGrantSource(event.target.value)}
+            />
+          </div>
+          <div className="mt-3">
+            <Button
+              size="sm"
+              disabled={
+                busy ||
+                !grantAccount ||
+                !grantModel ||
+                !grantSource.trim() ||
+                (selectedModel?.access === "subscription-required" && !grantTier.trim())
+              }
+              loading={busy}
+              onClick={() =>
+                void submit(
+                  "entitlements",
+                  {
+                    accountId: grantAccount,
+                    modelId: grantModel,
+                    granted: true,
+                    ...(selectedModel?.access === "subscription-required"
+                      ? { tier: grantTier.trim() }
+                      : {}),
+                    source: grantSource.trim(),
+                  },
+                  "Entitlement saved."
+                )
+              }
+            >
+              Grant access
+            </Button>
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card
+          title="Record quota"
+          subtitle="Manual observation. Automatic provider-specific quota ingestion is a later integration."
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select
+              label="Account"
+              value={quotaAccount}
+              onChange={(event) => setQuotaAccount(event.target.value)}
+              options={data.accounts.map((account) => ({
+                value: account.id,
+                label: account.label,
+              }))}
+              placeholder="Choose account"
+              disabled={!data.accounts.length}
+            />
+            <Input
+              label="Requests remaining"
+              type="number"
+              min="0"
+              value={requestsRemaining}
+              onChange={(event) => setRequestsRemaining(event.target.value)}
+            />
+            <Input
+              label="Tokens remaining"
+              type="number"
+              min="0"
+              value={tokensRemaining}
+              onChange={(event) => setTokensRemaining(event.target.value)}
+            />
+          </div>
+          <div className="mt-3">
+            <Button
+              size="sm"
+              disabled={busy || !selectedQuotaAccount}
+              loading={busy}
+              onClick={() =>
+                void submit(
+                  "quotas",
+                  {
+                    accountId: selectedQuotaAccount!.id,
+                    provider: selectedQuotaAccount!.provider,
+                    requestsRemaining: optionalNumber(requestsRemaining),
+                    tokensRemaining: optionalNumber(tokensRemaining),
+                  },
+                  "Quota observation saved."
+                )
+              }
+            >
+              Save quota
+            </Button>
+          </div>
+        </Card>
+
+        <Card
+          title="Record health"
+          subtitle="Failover preview only selects accounts explicitly marked healthy."
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select
+              label="Account"
+              value={healthAccount}
+              onChange={(event) => setHealthAccount(event.target.value)}
+              options={data.accounts.map((account) => ({
+                value: account.id,
+                label: account.label,
+              }))}
+              placeholder="Choose account"
+              disabled={!data.accounts.length}
+            />
+            <Select
+              label="Health state"
+              value={healthState}
+              onChange={(event) => setHealthState(event.target.value)}
+              options={[
+                { value: "healthy", label: "Healthy" },
+                { value: "degraded", label: "Degraded" },
+                { value: "unhealthy", label: "Unhealthy" },
+                { value: "unknown", label: "Unknown" },
+              ]}
+            />
+            <Input
+              label="Consecutive failures"
+              type="number"
+              min="0"
+              value={failures}
+              onChange={(event) => setFailures(event.target.value)}
+            />
+          </div>
+          <div className="mt-3">
+            <Button
+              size="sm"
+              disabled={busy || !selectedHealthAccount}
+              loading={busy}
+              onClick={() =>
+                void submit(
+                  "health",
+                  {
+                    accountId: selectedHealthAccount!.id,
+                    provider: selectedHealthAccount!.provider,
+                    state: healthState,
+                    consecutiveFailures: optionalNumber(failures) ?? 0,
+                  },
+                  "Health observation saved."
+                )
+              }
+            >
+              Save health
+            </Button>
+          </div>
+        </Card>
+      </div>
+
+      <Card
+        title="Failover preview"
+        subtitle="A management-only decision preview. It does not send an inference request or retry a failed request."
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[240px] flex-1">
+            <Select
+              label="Model"
+              value={failoverModel}
+              onChange={(event) => {
+                setFailoverModel(event.target.value);
+                setFailoverMessage("");
+              }}
+              options={data.models.map((model) => ({
+                value: model.id,
+                label: `${model.ecosystem} · ${model.id}`,
+              }))}
+              placeholder="Choose model"
+              disabled={!data.models.length}
+            />
+          </div>
+          <Button
+            size="sm"
+            disabled={busy || !failoverModel}
+            loading={busy}
+            onClick={() => void previewFailover()}
+          >
+            Preview selection
+          </Button>
+        </div>
+        {failoverMessage && (
+          <p className="mt-3 rounded-lg border border-border bg-surface-secondary p-3 text-sm">
+            {failoverMessage}
+          </p>
+        )}
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card title={`Catalogue (${data.models.length})`}>
+          <div className="max-h-80 space-y-2 overflow-y-auto">
+            {data.models.map((model) => (
+              <div
+                key={model.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="break-all text-sm font-medium">{model.id}</p>
+                  <p className="text-xs text-text-muted">
+                    {model.ecosystem} · {model.provider}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant={
+                      model.access === "free"
+                        ? "success"
+                        : model.access === "unknown" || model.access === "unavailable"
+                          ? "warning"
+                          : "info"
+                    }
+                  >
+                    {model.access}
+                  </Badge>
+                  {model.requiredTier && <Badge>{model.requiredTier}</Badge>}
+                </div>
+              </div>
+            ))}
+            {!data.models.length && (
+              <p className="text-sm text-text-muted">No catalogue entries imported.</p>
+            )}
+          </div>
+        </Card>
+        <Card title={`Accounts (${data.accounts.length})`}>
+          <div className="max-h-80 space-y-2 overflow-y-auto">
+            {data.accounts.map((account) => (
+              <div
+                key={account.id}
+                className="flex items-center justify-between gap-2 border-b border-border pb-2 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{account.label}</p>
+                  <p className="break-all font-mono text-xs text-text-muted">{account.id}</p>
+                  <p className="text-xs text-text-muted">
+                    {account.provider} · {account.authMode}
+                  </p>
+                </div>
+                <Badge variant={account.enabled ? "success" : "warning"}>
+                  {account.enabled ? "Enabled" : "Disabled"}
+                </Badge>
+              </div>
+            ))}
+            {!data.accounts.length && (
+              <p className="text-sm text-text-muted">No accounts registered.</p>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card title={`Entitlements (${data.entitlements.length})`}>
+          {data.entitlements.length ? (
+            data.entitlements.map((entry) => (
+              <p
+                key={`${entry.accountId}:${entry.modelId}`}
+                className="border-b border-border py-2 text-xs last:border-0"
+              >
+                <strong className="break-all">{entry.modelId}</strong>
+                <br />
+                {entry.accountId} · {entry.tier || "No tier"} ·{" "}
+                {entry.granted ? "Granted" : "Denied"}
+              </p>
+            ))
+          ) : (
+            <p className="text-sm text-text-muted">No explicit grants.</p>
+          )}
+        </Card>
+        <Card title={`Quotas (${data.quotas.length})`}>
+          {data.quotas.length ? (
+            data.quotas.map((entry) => (
+              <p
+                key={entry.accountId}
+                className="border-b border-border py-2 text-xs last:border-0"
+              >
+                {entry.accountId}
+                <br />
+                Requests: {entry.requestsRemaining ?? "—"} · Tokens: {entry.tokensRemaining ?? "—"}
+              </p>
+            ))
+          ) : (
+            <p className="text-sm text-text-muted">No quota observations.</p>
+          )}
+        </Card>
+        <Card title={`Health (${data.health.length})`}>
+          {data.health.length ? (
+            data.health.map((entry) => (
+              <div
+                key={entry.accountId}
+                className="flex items-center justify-between gap-2 border-b border-border py-2 last:border-0"
+              >
+                <span className="text-xs">{entry.accountId}</span>
+                <Badge
+                  variant={
+                    entry.state === "healthy"
+                      ? "success"
+                      : entry.state === "unknown"
+                        ? "warning"
+                        : "error"
+                  }
+                >
+                  {entry.state}
+                </Badge>
+              </div>
+            ))
+          ) : (
+            <p className="text-sm text-text-muted">No health observations.</p>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
