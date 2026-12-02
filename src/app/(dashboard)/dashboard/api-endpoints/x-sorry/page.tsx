@@ -11,6 +11,7 @@ type Model = {
   access: string;
   requiredTier?: string;
 };
+type Connection = { id: string; provider: string; label: string };
 type Account = { id: string; provider: string; label: string; authMode: string; enabled: boolean };
 type Entitlement = {
   accountId: string;
@@ -28,6 +29,7 @@ type Quota = {
 type Health = { accountId: string; provider: string; state: string; consecutiveFailures: number };
 type Snapshot = {
   models: Model[];
+  connections: Connection[];
   accounts: Account[];
   entitlements: Entitlement[];
   quotas: Quota[];
@@ -80,6 +82,7 @@ function optionalNumber(value: string): number | undefined {
 export default function XSorryPlatformPage() {
   const [data, setData] = useState<Snapshot>({
     models: [],
+    connections: [],
     accounts: [],
     entitlements: [],
     quotas: [],
@@ -92,8 +95,6 @@ export default function XSorryPlatformPage() {
   const [catalogueJson, setCatalogueJson] = useState(EXAMPLE);
 
   const [accountId, setAccountId] = useState("");
-  const [provider, setProvider] = useState("");
-  const [label, setLabel] = useState("");
   const [authMode, setAuthMode] = useState("manual");
 
   const [grantAccount, setGrantAccount] = useState("");
@@ -115,8 +116,9 @@ export default function XSorryPlatformPage() {
     setLoading(true);
     setError("");
     try {
-      const [catalogue, accounts, entitlements, quotas, health] = await Promise.all([
+      const [catalogue, connections, accounts, entitlements, quotas, health] = await Promise.all([
         api<{ items: Model[] }>("catalogue"),
+        api<{ items: Connection[] }>("connections"),
         api<{ items: Account[] }>("accounts"),
         api<{ items: Entitlement[] }>("entitlements"),
         api<{ items: Quota[] }>("quotas"),
@@ -124,11 +126,13 @@ export default function XSorryPlatformPage() {
       ]);
       setData({
         models: catalogue.items,
+        connections: connections.items,
         accounts: accounts.items,
         entitlements: entitlements.items,
         quotas: quotas.items,
         health: health.items,
       });
+      setAccountId((value) => value || connections.items[0]?.id || "");
       setGrantAccount((value) => value || accounts.items[0]?.id || "");
       setQuotaAccount((value) => value || accounts.items[0]?.id || "");
       setHealthAccount((value) => value || accounts.items[0]?.id || "");
@@ -145,6 +149,7 @@ export default function XSorryPlatformPage() {
     void Promise.resolve().then(refresh);
   }, [refresh]);
 
+  const selectedConnection = data.connections.find((connection) => connection.id === accountId);
   const selectedModel = data.models.find((model) => model.id === grantModel);
   const selectedQuotaAccount = data.accounts.find((account) => account.id === quotaAccount);
   const selectedHealthAccount = data.accounts.find((account) => account.id === healthAccount);
@@ -295,22 +300,16 @@ export default function XSorryPlatformPage() {
           subtitle="The ID must be an existing OmniRoute provider-connection ID. Only non-secret metadata is stored."
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Provider connection ID"
-              mono
+            <Select
+              label="Active provider connection"
               value={accountId}
               onChange={(event) => setAccountId(event.target.value)}
-            />
-            <Input
-              label="Canonical provider ID"
-              value={provider}
-              onChange={(event) => setProvider(event.target.value)}
-              placeholder="e.g. openai"
-            />
-            <Input
-              label="Display label"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
+              options={data.connections.map((connection) => ({
+                value: connection.id,
+                label: `${connection.label} · ${connection.provider} · ${connection.id}`,
+              }))}
+              placeholder="Choose an existing connection"
+              disabled={!data.connections.length}
             />
             <Select
               label="Authentication method"
@@ -323,18 +322,29 @@ export default function XSorryPlatformPage() {
               ]}
             />
           </div>
+          {selectedConnection && (
+            <p className="mt-2 text-xs text-text-muted">
+              Provider: {selectedConnection.provider} · Label: {selectedConnection.label}
+            </p>
+          )}
+          {!data.connections.length && (
+            <p className="mt-2 text-xs text-text-muted">
+              No active provider connections found. Add one in Providers first.
+            </p>
+          )}
           <div className="mt-3">
             <Button
               size="sm"
-              disabled={busy || !accountId.trim() || !provider.trim() || !label.trim()}
+              disabled={busy || !selectedConnection}
               loading={busy}
               onClick={() =>
+                selectedConnection &&
                 void submit(
                   "accounts",
                   {
-                    id: accountId.trim(),
-                    provider: provider.trim(),
-                    label: label.trim(),
+                    id: selectedConnection.id,
+                    provider: selectedConnection.provider,
+                    label: selectedConnection.label,
                     authMode,
                     enabled: true,
                   },

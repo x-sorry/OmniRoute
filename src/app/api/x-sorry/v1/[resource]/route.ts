@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validateBody, isValidationFailure } from "@/shared/validation/helpers";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
+import { listActiveProviderConnections } from "@/lib/x-sorry/platform";
 import {
   chooseFailover,
   importCatalogue,
@@ -133,6 +134,10 @@ export async function GET(request: Request, context: Context) {
       if (e && e !== "opencode" && e !== "hermes")
         return error("ecosystem must be opencode or hermes");
       return NextResponse.json({ items: listCatalogue(e ?? undefined) });
+    }
+    case "connections": {
+      // Project only non-secret provider-connection metadata. Never SELECT credential columns.
+      return NextResponse.json({ items: listActiveProviderConnections() });
     }
     case "accounts":
       return NextResponse.json({ items: listAccounts() });

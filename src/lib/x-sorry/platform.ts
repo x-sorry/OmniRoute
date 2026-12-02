@@ -1,6 +1,8 @@
 import {
   clearXSorryPlatformForTests,
   getXSorryCallableAccountIds,
+  isActiveXSorryProviderConnection,
+  listActiveXSorryProviderConnections,
   listXSorryAccounts,
   listXSorryEntitlements,
   listXSorryHealth,
@@ -108,6 +110,7 @@ function canCall(modelId: string, accountId: string): boolean {
     model &&
     account?.enabled &&
     account.provider === model.provider &&
+    isActiveXSorryProviderConnection(account.id, account.provider) &&
     grant?.granted === true &&
     (model.access !== "subscription-required" || grant.tier === model.requiredTier) &&
     model.access !== "unavailable" &&
@@ -201,6 +204,9 @@ export function hasCatalogueModel(modelId: string): boolean {
 export function getCallableAccountIds(modelId: string): string[] | null {
   return getXSorryCallableAccountIds(modelId);
 }
+export function listActiveProviderConnections() {
+  return listActiveXSorryProviderConnections();
+}
 export function upsertAccount(
   input: Omit<ProviderAccount, "createdAt"> & { createdAt?: string }
 ): ProviderAccount {
@@ -216,6 +222,10 @@ export function upsertAccount(
     throw new Error("Account id, provider and label are required");
   if (!["documented-api-key", "provider-supported-oauth", "manual"].includes(input.authMode))
     throw new Error("Unsupported authentication mode");
+  if (!isActiveXSorryProviderConnection(input.id, input.provider))
+    throw new Error(
+      "Account must reference an active OmniRoute provider connection with the same provider"
+    );
   const value: ProviderAccount = {
     id: input.id,
     provider: input.provider,

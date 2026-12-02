@@ -9,6 +9,7 @@ access boundary; once login is configured, standard management authentication ap
 does not replace or duplicate the existing chat/completions or messages execution endpoints.
 
 - GET/POST catalogue (separate OpenCode and Hermes imports)
+- GET connections (active provider-connection metadata only; credential columns are never returned)
 - GET/POST accounts
 - GET/POST entitlements
 - GET/POST quotas (requests/tokens remaining and limits, including per-minute and per-day windows)
@@ -18,8 +19,7 @@ does not replace or duplicate the existing chat/completions or messages executio
 Access values: free, subscription-required (exact requiredTier), api-paid, unavailable,
 unknown. Catalogue presence never implies callable access. Callable requires an enabled
 account and an explicit account-scoped entitlement. A catalogue model id must exactly
-match the model identifier sent to OmniRoute's inference API. Account ids must match existing
-OmniRoute provider connection ids, and account providers must match the model provider.
+match the model identifier sent to OmniRoute's inference API. Account ids must match an active OmniRoute provider connection id; the API verifies the id and canonical provider against the provider-connection table before saving. The dashboard lists active connections using non-secret metadata only. Account providers must also match the model provider.
 Unknown and unavailable are blocked. Every imported catalogue record carries provenance.
 Authentication must use OmniRoute's existing documented provider authentication flow;
 credentials are not accepted in these resource payloads. Keep the management API behind a

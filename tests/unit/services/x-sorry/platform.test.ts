@@ -5,6 +5,7 @@ import {
   getCallableAccountIds,
   importCatalogue,
   isCallable,
+  listActiveProviderConnections,
   listCatalogue,
   resetPlatformStateForTests,
   setEntitlement,
@@ -13,13 +14,80 @@ import {
   upsertAccount,
 } from "@/lib/x-sorry/platform";
 import { saveXSorryAccount, saveXSorryEntitlement } from "@/lib/db/xSorryPlatform";
+import { getDbInstance } from "@/lib/db/core";
 const provenance = {
   source: "operator import",
   observedAt: new Date().toISOString(),
   importedBy: "operator" as const,
 };
-afterEach(resetPlatformStateForTests);
+const seededConnectionIds = new Set<string>();
+function seedProviderConnection(id: string, provider: string, active = true): void {
+  seededConnectionIds.add(id);
+  const now = new Date().toISOString();
+  getDbInstance()
+    .prepare(
+      "INSERT INTO provider_connections (id, provider, name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    .run(id, provider, `Test ${id}`, active ? 1 : 0, now, now);
+}
+afterEach(() => {
+  resetPlatformStateForTests();
+  const db = getDbInstance();
+  for (const id of seededConnectionIds)
+    db.prepare("DELETE FROM provider_connections WHERE id = ?").run(id);
+  seededConnectionIds.clear();
+});
 describe("x-sorry platform entitlement and routing", () => {
+  it("only registers active existing provider connections", () => {
+    seedProviderConnection("known", "p");
+    seedProviderConnection("inactive", "p", false);
+    assert.deepEqual(listActiveProviderConnections(), [
+      { id: "known", provider: "p", label: "Test known" },
+    ]);
+    assert.throws(
+      () =>
+        upsertAccount({
+          id: "missing",
+          provider: "p",
+          label: "Missing",
+          authMode: "manual",
+          enabled: true,
+        }),
+      /active OmniRoute provider connection/
+    );
+    assert.throws(
+      () =>
+        upsertAccount({
+          id: "known",
+          provider: "other",
+          label: "Mismatch",
+          authMode: "manual",
+          enabled: true,
+        }),
+      /active OmniRoute provider connection/
+    );
+    assert.throws(
+      () =>
+        upsertAccount({
+          id: "inactive",
+          provider: "p",
+          label: "Inactive",
+          authMode: "manual",
+          enabled: true,
+        }),
+      /active OmniRoute provider connection/
+    );
+    assert.equal(
+      upsertAccount({
+        id: "known",
+        provider: "p",
+        label: "Known",
+        authMode: "manual",
+        enabled: true,
+      }).id,
+      "known"
+    );
+  });
   it("never treats catalogue presence as callable", () => {
     importCatalogue("opencode", [
       { id: "p/model", provider: "p", model: "model", access: "free", provenance },
@@ -37,6 +105,7 @@ describe("x-sorry platform entitlement and routing", () => {
         provenance,
       },
     ]);
+    seedProviderConnection("a1", "p");
     const account = upsertAccount({
       id: "a1",
       provider: "p",
@@ -79,6 +148,9 @@ describe("x-sorry platform entitlement and routing", () => {
     });
     assert.equal(isCallable("p/model", "a1"), true);
     assert.deepEqual(getCallableAccountIds("p/model"), ["a1"]);
+    getDbInstance().prepare("UPDATE provider_connections SET is_active = 0 WHERE id = ?").run("a1");
+    assert.equal(isCallable("p/model", "a1"), false);
+    assert.deepEqual(getCallableAccountIds("p/model"), []);
   });
   it("rejects subscription entries without an exact tier", () => {
     assert.throws(
@@ -117,6 +189,7 @@ describe("x-sorry platform entitlement and routing", () => {
       { id: "p/model", provider: "p", model: "model", access: "api-paid", provenance },
     ]);
     for (const id of ["a1", "a2"]) {
+      seedProviderConnection(id, "p");
       upsertAccount({
         id,
         provider: "p",
@@ -158,6 +231,7 @@ describe("x-sorry platform entitlement and routing", () => {
     importCatalogue("opencode", [
       { id: "p/model", provider: "p", model: "model", access: "free", provenance },
     ]);
+    seedProviderConnection("a1", "p");
     const account = upsertAccount({
       id: "a1",
       provider: "p",

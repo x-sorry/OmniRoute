@@ -2,6 +2,22 @@ import { getDbInstance } from "./core.ts";
 type Row = { data_json: string };
 const parse = <T>(row: Row): T => JSON.parse(row.data_json) as T;
 const stamp = () => new Date().toISOString();
+export type XSorryProviderConnection = { id: string; provider: string; label: string };
+export function listActiveXSorryProviderConnections(): XSorryProviderConnection[] {
+  return getDbInstance()
+    .prepare(
+      "SELECT id, provider, COALESCE(NULLIF(display_name, ''), NULLIF(name, ''), provider) AS label FROM provider_connections WHERE is_active = 1 ORDER BY provider, label, id"
+    )
+    .all() as XSorryProviderConnection[];
+}
+export function isActiveXSorryProviderConnection(id: string, provider: string): boolean {
+  const row = getDbInstance()
+    .prepare(
+      "SELECT 1 AS active FROM provider_connections WHERE id = ? AND provider = ? AND is_active = 1"
+    )
+    .get(id, provider) as { active: number } | undefined;
+  return row?.active === 1;
+}
 export function saveXSorryModels(
   values: Array<{ id: string; ecosystem: string; value: unknown }>
 ): void {
@@ -99,9 +115,13 @@ export function getXSorryCallableAccountIds(modelId: string): string[] | null {
   if (model.access === "unknown" || model.access === "unavailable") return [];
   const rows = db
     .prepare(
-      "SELECT a.id AS account_id,a.data_json AS account_json,e.data_json AS entitlement_json FROM x_sorry_entitlements e INNER JOIN x_sorry_accounts a ON a.id=e.account_id WHERE e.model_id=?"
+      "SELECT a.id AS account_id,a.data_json AS account_json,e.data_json AS entitlement_json FROM x_sorry_entitlements e INNER JOIN x_sorry_accounts a ON a.id=e.account_id INNER JOIN provider_connections p ON p.id=a.id AND p.provider=? AND p.is_active=1 WHERE e.model_id=?"
     )
-    .all(modelId) as Array<{ account_id: string; account_json: string; entitlement_json: string }>;
+    .all(model.provider, modelId) as Array<{
+    account_id: string;
+    account_json: string;
+    entitlement_json: string;
+  }>;
   const nowMs = Date.now();
   return rows
     .filter((row) => {

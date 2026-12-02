@@ -11116,7 +11116,7 @@ paths:
     get:
       x-loopback-only: true
       tags: [x-sorry Unified Gateway]
-      summary: Read the OpenCode/Hermes catalogue, accounts, entitlements, quotas or health
+      summary: Read catalogues, active provider connections, accounts, entitlements, quotas or health
       description: Uses OmniRoute management auth policy and is strictly loopback-only; first-run open mode still relies on the loopback boundary.
       parameters:
         - name: resource
@@ -11124,7 +11124,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [catalogue, accounts, entitlements, quotas, health]
+            enum: [catalogue, connections, accounts, entitlements, quotas, health]
         - name: ecosystem
           in: query
           required: false
